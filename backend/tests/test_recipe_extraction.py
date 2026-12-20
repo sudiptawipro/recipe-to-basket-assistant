@@ -45,3 +45,28 @@ def test_extracts_recipe_microdata_without_model() -> None:
     assert recipe.title == "Simple soup"
     assert recipe.servings == 3
     assert recipe.ingredients[0].name == "carrots"
+
+
+def _resolve_to(monkeypatch, address: str) -> None:
+    import socket
+
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda host, port, *args, **kwargs: [(2, 1, 6, "", (address, port))]
+    )
+
+
+def test_public_recipe_url_is_accepted(monkeypatch) -> None:
+    from recipe_to_basket.services.recipe_extraction import _public_web_url
+
+    _resolve_to(monkeypatch, "93.184.216.34")
+    assert _public_web_url("https://recipes.example/soup")
+
+
+def test_private_and_loopback_urls_are_refused(monkeypatch) -> None:
+    from recipe_to_basket.services.recipe_extraction import _public_web_url
+
+    for address in ("127.0.0.1", "10.0.0.5", "192.168.1.10", "169.254.169.254"):
+        _resolve_to(monkeypatch, address)
+        assert not _public_web_url("http://internal.example/recipe")
+    assert not _public_web_url("ftp://recipes.example/soup")
+    assert not _public_web_url("https://user@recipes.example/soup")

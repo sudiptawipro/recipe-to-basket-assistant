@@ -263,3 +263,59 @@ def test_cart_and_checkout_require_separate_fresh_approvals(
         json={**base, "payable_amount": verified["payable_amount"]},
     )
     assert duplicate.json()["order_id"] == order.json()["order_id"]
+
+
+def test_product_search_can_be_repeated_before_cart_approval(client: TestClient) -> None:
+    from recipe_to_basket.persistence.models import ProductMatchRow, ShoppingSessionRow
+
+    recipe = Recipe(
+        title="Curry",
+        servings=2,
+        ingredients=[Ingredient(name="coconut milk", quantity=Decimal(400), unit="ml")],
+        instructions=["Cook"],
+    )
+    with next(app.dependency_overrides[get_db]()) as db:
+        db.add(
+            ShoppingSessionRow(
+                id="repeat-1", state="INGREDIENTS_CONFIRMED", recipe=recipe.model_dump(mode="json")
+            )
+        )
+        db.commit()
+    client.post("/api/v1/sessions/repeat-1/pantry/check")
+    client.post("/api/v1/sessions/repeat-1/retailer", json={"retailer": "zepto"})
+    first = client.post("/api/v1/sessions/repeat-1/products/search")
+    again = client.post("/api/v1/sessions/repeat-1/products/search")
+    assert first.status_code == again.status_code == 200
+    assert again.json() == first.json()
+    with next(app.dependency_overrides[get_db]()) as db:
+        assert db.query(ProductMatchRow).filter_by(session_id="repeat-1").count() == 2
+
+
+def test_recipe_url_session_with_bare_counts_is_searchable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import recipe_to_basket.main as api
+    from recipe_to_basket.services.recipe_extraction import parse_jsonld_recipe
+
+    html = """<script type="application/ld+json">{"@type":"Recipe","name":"Salad",
+      "recipeIngredient":["2 tomato","1 tbsp olive oil"],"recipeInstructions":["Mix."]}</script>"""
+
+    async def fake_extract(url: str) -> Recipe:
+        return parse_jsonld_recipe(html, url)
+
+    monkeypatch.setattr(api, "extract_recipe", fake_extract)
+    created = client.post(
+        "/api/v1/sessions", json={"recipe_url": "https://recipes.example/salad", "servings": 2}
+    )
+    assert created.status_code == 201
+    session_id = created.json()["session_id"]
+    recipe = created.json()["recipe"]
+    confirmed = client.post(
+        f"/api/v1/sessions/{session_id}/recipe/confirm", json={"recipe": recipe}
+    )
+    assert confirmed.json()["recipe"]["ingredients"][0]["unit"] == "piece"
+    missing = client.post(f"/api/v1/sessions/{session_id}/pantry/check").json()
+    assert [item["uncertain"] for item in missing] == [False, False]
+    client.post(f"/api/v1/sessions/{session_id}/retailer", json={"retailer": "swiggy_instamart"})
+    results = client.post(f"/api/v1/sessions/{session_id}/products/search").json()
+    assert {item["ingredient_name"] for item in results} == {"tomato", "olive oil"}

@@ -10,4 +10,4 @@ backend/.coverage
 *.egg-info/
 extension/node_modules/
 extension/dist/
-extension/.DS_Store
+.DS_Store

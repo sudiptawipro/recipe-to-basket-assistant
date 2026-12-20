@@ -23,7 +23,9 @@ def _public_web_url(url: str) -> bool:
         )
     except OSError:
         return False
-    return all(not ipaddress.ip_address(item[4][0]).is_global for item in addresses)
+    # Only fetch pages whose every resolved address is public. Loopback, private,
+    # link-local and other non-global addresses are refused to prevent SSRF.
+    return bool(addresses) and all(ipaddress.ip_address(item[4][0]).is_global for item in addresses)
 
 
 def _walk_recipe(value: object) -> dict | None:

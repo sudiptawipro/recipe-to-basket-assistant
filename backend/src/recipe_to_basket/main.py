@@ -9,7 +9,7 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from recipe_to_basket.agent.workflow import WorkflowState, transition
@@ -71,7 +71,10 @@ async def create_session(
     except ValueError as error:
         raise HTTPException(status_code=422, detail="Could not produce a valid recipe") from error
     except Exception as error:
-        logger.error("Recipe provider or source failed (%s)", type(error).__name__)
+        # Log the reason so local runs can be debugged; provider errors carry no API key.
+        logger.error(
+            "Recipe provider or source failed (%s: %s)", type(error).__name__, str(error)[:300]
+        )
         raise HTTPException(status_code=502, detail="Recipe provider or source failed") from error
     initial_state = transition(
         transition(WorkflowState.REQUEST_RECEIVED, WorkflowState.RECIPE_READY),
@@ -288,8 +291,14 @@ async def search_products(
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    if session.state != WorkflowState.RETAILER_SELECTED.value or not session.selected_retailer:
+    searchable_states = {
+        WorkflowState.RETAILER_SELECTED.value,
+        WorkflowState.PRODUCTS_AWAITING_CONFIRMATION.value,
+    }
+    if session.state not in searchable_states or not session.selected_retailer:
         raise HTTPException(status_code=409, detail="Choose one retailer after checking the pantry")
+    # A repeated search replaces earlier candidates; no cart has been touched yet.
+    db.execute(delete(ProductMatchRow).where(ProductMatchRow.session_id == session_id))
     retailer = Retailer(session.selected_retailer)
     rows = db.scalars(select(PantryItemRow).where(PantryItemRow.user_id == LOCAL_USER_ID)).all()
     pantry = [
@@ -323,9 +332,10 @@ async def search_products(
                     candidate=candidate.model_dump(mode="json"),
                 )
             )
-    session.state = transition(
-        WorkflowState.RETAILER_SELECTED, WorkflowState.PRODUCTS_AWAITING_CONFIRMATION
-    ).value
+    if session.state == WorkflowState.RETAILER_SELECTED.value:
+        session.state = transition(
+            WorkflowState.RETAILER_SELECTED, WorkflowState.PRODUCTS_AWAITING_CONFIRMATION
+        ).value
     db.commit()
     return results
 

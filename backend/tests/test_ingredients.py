@@ -30,3 +30,31 @@ def test_pantry_subtraction_is_traceable() -> None:
     )
     assert result[0].pantry_quantity_used == Decimal(200)
     assert result[0].missing_quantity == Decimal(300)
+
+
+def test_bare_count_becomes_pieces() -> None:
+    from recipe_to_basket.domain.ingredients import normalise_ingredient
+
+    item = normalise_ingredient(Ingredient(name="Tomatoes", quantity=Decimal(2)))
+    assert item.unit == "piece"
+    assert normalise_ingredient(Ingredient(name="salt")).unit is None
+
+
+def test_model_recipe_maps_to_domain_recipe() -> None:
+    from recipe_to_basket.integrations.llm import ModelIngredient, ModelRecipe, to_domain_recipe
+
+    recipe = to_domain_recipe(
+        ModelRecipe(
+            title="Curry",
+            ingredients=[
+                ModelIngredient(name="coconut milk", quantity=400.0, unit="ml"),
+                ModelIngredient(name="salt"),
+            ],
+            instructions=["Cook"],
+        ),
+        servings=4,
+    )
+    assert recipe.servings == 4
+    assert str(recipe.ingredients[0].quantity) == "400"
+    assert recipe.ingredients[0].source_text == "400 ml coconut milk"
+    assert recipe.ingredients[1].quantity is None
