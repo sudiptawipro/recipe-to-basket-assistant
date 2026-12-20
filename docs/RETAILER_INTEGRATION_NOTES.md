@@ -4,6 +4,12 @@
 
 The user chooses either Swiggy Instamart or Zepto for a shopping session. We do not compare prices across retailers. The application uses one common retailer interface and separate retailer-specific adapters.
 
+## Current implementation status
+
+As of 2026-12-20, the repository has mock catalogue, cart and checkout adapters only. The official Swiggy Instamart reference lists `search_products`, `update_cart`, `get_cart`, and `checkout`; the user-facing variant selection and approval gates must map to the returned tool contracts. Swiggy's current developer quickstart documents local staging with OAuth 2.1 + PKCE and DCR, then a separate production application/review. Zepto's official repository documents OAuth and live product/cart/order tools and explicitly says orders are real, not sandbox orders. See [CONNECTOR_SETUP.md](CONNECTOR_SETUP.md) for the learner walkthrough.
+
+No live adapter, OAuth token, checkout call, or retailer credential has been added. Recheck the official sources below immediately before live work.
+
 ## Common adapter contract (conceptual)
 
 ```python

@@ -1,0 +1,265 @@
+from collections.abc import Generator
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from recipe_to_basket.domain.recipes import Ingredient, Recipe
+from recipe_to_basket.main import app
+from recipe_to_basket.persistence import models  # noqa: F401
+from recipe_to_basket.persistence.database import Base, get_db
+
+
+@pytest.fixture
+def client() -> Generator[TestClient, None, None]:
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+
+    def override_db() -> Generator[Session, None, None]:
+        with Session(engine) as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override_db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+def test_pantry_crud_and_missing_calculation(client: TestClient) -> None:
+    item = client.post("/api/v1/pantry", json={"name": "Water", "quantity": "200", "unit": "ml"})
+    assert item.status_code == 201
+    assert item.json()["name"] == "water"
+    response = client.get("/api/v1/pantry")
+    assert response.json()[0]["quantity"] == "200.000"
+    updated = client.put(
+        f"/api/v1/pantry/{item.json()['id']}",
+        json={"name": "water", "quantity": "300", "unit": "ml"},
+    )
+    assert updated.status_code == 200
+    assert client.delete(f"/api/v1/pantry/{item.json()['id']}").status_code == 204
+
+
+def test_extension_origin_can_call_api() -> None:
+    origin = "chrome-extension://" + "a" * 32
+    with TestClient(app) as test_client:
+        response = test_client.options(
+            "/api/v1/sessions",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+
+
+def test_health_endpoint() -> None:
+    with TestClient(app) as test_client:
+        response = test_client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_missing_ingredients_route_uses_session_recipe(client: TestClient) -> None:
+    from recipe_to_basket.persistence.models import ShoppingSessionRow
+
+    recipe = Recipe(
+        title="Soup",
+        servings=2,
+        ingredients=[Ingredient(name="water", quantity=Decimal(500), unit="ml")],
+        instructions=["Boil"],
+    )
+    with next(app.dependency_overrides[get_db]()) as db:
+        db.add(
+            ShoppingSessionRow(
+                id="session-1", state="INGREDIENTS_CONFIRMED", recipe=recipe.model_dump(mode="json")
+            )
+        )
+        db.commit()
+    client.post("/api/v1/pantry", json={"name": "water", "quantity": "200", "unit": "ml"})
+    result = client.get("/api/v1/sessions/session-1/ingredients/missing")
+    assert result.status_code == 200
+    assert result.json()[0]["missing_quantity"] == "300.000"
+
+
+def test_session_can_be_edited_and_confirmed(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import recipe_to_basket.main as api
+
+    class FakeProvider:
+        async def create_recipe(self, prompt: str, servings: int) -> Recipe:
+            return Recipe(
+                title="Soup",
+                servings=servings,
+                ingredients=[Ingredient(name="water", source_text="500 ml water")],
+                instructions=["Boil"],
+            )
+
+    monkeypatch.setattr(api, "recipe_provider", lambda: FakeProvider())
+    response = client.post("/api/v1/sessions", json={"dish": "tomato soup", "servings": 2})
+    assert response.status_code == 201
+    session_id = response.json()["session_id"]
+    recipe = response.json()["recipe"]
+    recipe["ingredients"][0]["source_text"] = "600 ml water"
+    confirmed = client.post(
+        f"/api/v1/sessions/{session_id}/recipe/confirm", json={"recipe": recipe}
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["state"] == "INGREDIENTS_CONFIRMED"
+    assert confirmed.json()["recipe"]["ingredients"][0]["quantity"] == "600"
+    assert (
+        client.get(f"/api/v1/sessions/{session_id}").json()["recipe"]["ingredients"][0]["quantity"]
+        == "600"
+    )
+
+
+def test_mock_product_search_uses_one_selected_retailer(client: TestClient) -> None:
+    from recipe_to_basket.persistence.models import ShoppingSessionRow
+
+    recipe = Recipe(
+        title="Curry",
+        servings=2,
+        ingredients=[Ingredient(name="coconut milk", quantity=Decimal(400), unit="ml")],
+        instructions=["Cook"],
+    )
+    with next(app.dependency_overrides[get_db]()) as db:
+        db.add(
+            ShoppingSessionRow(
+                id="products-1",
+                state="INGREDIENTS_CONFIRMED",
+                recipe=recipe.model_dump(mode="json"),
+            )
+        )
+        db.commit()
+    assert client.post("/api/v1/sessions/products-1/pantry/check").status_code == 200
+    selected = client.post(
+        "/api/v1/sessions/products-1/retailer", json={"retailer": "swiggy_instamart"}
+    )
+    assert selected.json()["state"] == "RETAILER_SELECTED"
+    results = client.post("/api/v1/sessions/products-1/products/search", json={})
+    assert results.status_code == 200
+    assert len(results.json()[0]["candidates"]) == 2
+    assert results.json()[0]["candidates"][0]["pack_unit"] == "ml"
+    changed = client.post("/api/v1/sessions/products-1/retailer", json={"retailer": "zepto"})
+    assert changed.status_code == 409
+
+
+def test_tool_audit_sink_persists_only_safe_metadata(client: TestClient) -> None:
+    from recipe_to_basket.agent.tools import ToolAuditEvent
+    from recipe_to_basket.persistence.audit import make_tool_audit_sink
+    from recipe_to_basket.persistence.models import ToolInvocationRow
+
+    with next(app.dependency_overrides[get_db]()) as db:
+        make_tool_audit_sink(db, "audit-session")(
+            ToolAuditEvent(tool_name="scale_recipe", status="succeeded", duration_ms=12)
+        )
+        row = db.query(ToolInvocationRow).one()
+        assert row.session_id == "audit-session"
+        assert row.tool_name == "scale_recipe"
+        assert row.status == "succeeded"
+        assert row.error_code is None
+
+
+def test_cart_and_checkout_require_separate_fresh_approvals(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from recipe_to_basket.persistence.models import ShoppingSessionRow
+
+    recipe = Recipe(
+        title="Curry",
+        servings=2,
+        ingredients=[Ingredient(name="coconut milk", quantity=Decimal(400), unit="ml")],
+        instructions=["Cook"],
+    )
+    with next(app.dependency_overrides[get_db]()) as db:
+        db.add(
+            ShoppingSessionRow(
+                id="approval-1",
+                state="INGREDIENTS_CONFIRMED",
+                recipe=recipe.model_dump(mode="json"),
+            )
+        )
+        db.commit()
+    client.post("/api/v1/sessions/approval-1/pantry/check")
+    client.post("/api/v1/sessions/approval-1/retailer", json={"retailer": "swiggy_instamart"})
+    candidates = client.post("/api/v1/sessions/approval-1/products/search").json()[0]["candidates"]
+    product_id = candidates[0]["retailer_product_id"]
+    selections = [{"retailer_product_id": product_id, "quantity": 2}]
+    preview = client.post(
+        "/api/v1/sessions/approval-1/cart/preview", json={"selections": selections}
+    )
+    assert preview.status_code == 200
+    assert preview.json()["payable_amount"] == "164.00"
+    assert (
+        client.get("/api/v1/sessions/approval-1").json()["state"]
+        == "PRODUCTS_AWAITING_CONFIRMATION"
+    )
+    import asyncio
+
+    from recipe_to_basket.domain.products import Retailer
+    from recipe_to_basket.integrations.retailers import retailer_adapter
+
+    assert (
+        asyncio.run(
+            retailer_adapter(Retailer.SWIGGY_INSTAMART).get_cart(preview.json()["cart_version"])
+        )
+        is None
+    )
+
+    cart = client.post(
+        "/api/v1/sessions/approval-1/cart/approve",
+        json={"selections": selections, "approved": True},
+    )
+    assert cart.status_code == 200
+    verified = client.get("/api/v1/sessions/approval-1/cart").json()
+    assert verified["cart_version"] == cart.json()["cart_version"]
+
+    import recipe_to_basket.main as api
+
+    original_adapter = api.retailer_adapter
+
+    class AmbiguousAdapter:
+        def __init__(self, retailer: object) -> None:
+            self.delegate = original_adapter(retailer)
+
+        async def get_cart(self, cart_version: str, fallback=None):
+            return await self.delegate.get_cart(cart_version, fallback)
+
+        async def checkout(self, current_cart: object, approval_id: str, cart_version: str):
+            await self.delegate.checkout(current_cart, approval_id, cart_version)
+            raise TimeoutError("simulated lost response")
+
+        async def get_order_by_approval(self, approval_id: str):
+            return await self.delegate.get_order_by_approval(approval_id)
+
+    monkeypatch.setattr(api, "retailer_adapter", lambda retailer: AmbiguousAdapter(retailer))
+
+    base = {
+        "cart_version": verified["cart_version"],
+        "delivery_address": "12 Test Road, Bengaluru",
+        "approved": True,
+    }
+    stale = client.post(
+        "/api/v1/sessions/approval-1/order/approve", json={**base, "payable_amount": "999.00"}
+    )
+    assert stale.status_code == 409
+    order = client.post(
+        "/api/v1/sessions/approval-1/order/approve",
+        json={**base, "payable_amount": verified["payable_amount"]},
+    )
+    assert order.status_code == 200
+    assert order.json()["delivery_status"] == "PLACED"
+    duplicate = client.post(
+        "/api/v1/sessions/approval-1/order/approve",
+        json={**base, "payable_amount": verified["payable_amount"]},
+    )
+    assert duplicate.json()["order_id"] == order.json()["order_id"]

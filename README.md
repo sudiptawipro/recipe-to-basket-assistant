@@ -14,7 +14,9 @@ This is also a practical learning project for building an **agentic application 
 4. **[Implementation plan](docs/IMPLEMENTATION_PLAN.md)** — staged build plan with acceptance criteria.
 5. **[Architecture decisions](docs/DECISIONS.md)** — agreed choices and open questions.
 6. **[Retailer integration notes](docs/RETAILER_INTEGRATION_NOTES.md)** — integration assumptions and validation checklist.
-7. **[Codex instructions](AGENTS.md)** — repository-specific rules for coding agents.
+7. **[Retailer connector setup guide](docs/CONNECTOR_SETUP.md)** — official Swiggy/Zepto onboarding pointers and safe learning sequence.
+8. **[Learn-by-building guide](docs/LEARNING_GUIDE.md)** — what each stage teaches, how to demo it, and how to explain the design.
+9. **[Codex instructions](AGENTS.md)** — repository-specific rules for coding agents.
 
 ## Product direction
 
@@ -35,11 +37,62 @@ The LLM provider must sit behind an adapter so the application is not coupled to
 
 ## Current status
 
-This repository starts with product and technical design documents only. There is no production retailer credential, OAuth registration, retailer access approval, or live ordering capability assumed. Validate current official documentation, permissions and terms before implementing live integrations.
+The local app implements the full dish-to-mock-order journey. It has no live retailer OAuth connection, no production access, and no real cart or delivery capability. Validate current official documentation, permissions and terms before enabling live integrations.
 
 ## Local setup
 
-The implementation plan starts with backend contracts and mock tools, then adds the Chrome extension and retailer adapters. Do not commit secrets. Copy `.env.example` to `.env` locally when implementation begins; `.env` is ignored by Git.
+Current layout:
+
+```text
+backend/       FastAPI application and Python project configuration
+extension/     Chrome Manifest V3 side panel and TypeScript service worker
+docs/          Product, architecture and implementation documentation
+```
+
+The backend targets Python 3.11 or newer. From the repository root:
+
+```bash
+cp -n .env.example .env
+docker compose up -d db
+cd backend
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[dev]'
+alembic upgrade head
+python -m recipe_to_basket
+```
+
+The health endpoint is `http://127.0.0.1:8000/health`. Backend checks use:
+
+```bash
+ruff check src
+ruff format --check src tests
+pytest
+```
+
+Set `GEMINI_API_KEY` in the repository root `.env` to enable dish-to-recipe generation and recipe-page fallback extraction. The extension never receives this key. A recipe page with valid Recipe JSON-LD can be extracted without calling Gemini.
+
+The Compose database is for local development only and binds to `127.0.0.1`. Its sample database password is public and must never be reused outside local development.
+
+If you do not have Docker installed yet, you can run the learning UI against a local SQLite file. In the root `.env`, set:
+
+```dotenv
+DATABASE_URL=sqlite:///./recipe_to_basket.sqlite3
+```
+
+Then run `alembic upgrade head` and `python -m recipe_to_basket` from `backend/` as above. This is a local demo shortcut; PostgreSQL remains the app's intended persistent database and the default configuration.
+
+The extension targets Chrome with Manifest V3. From the repository root:
+
+```bash
+cd extension
+npm install
+npm run build
+```
+
+In Chrome, open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the `extension/` directory. Click the extension toolbar icon to open the side panel. Rebuild after changing TypeScript files. `extension/dist/` is generated and ignored by Git.
+
+`.env` is local only and ignored by Git. `GEMINI_API_KEY` is read by the backend's Gemini adapter. Put your key in your local `.env`; leave it blank in `.env.example`. The extension must never receive this key.
 
 ## Non-negotiable safety rules
 

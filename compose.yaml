@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: recipe_to_basket
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - recipe_to_basket_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d recipe_to_basket"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  recipe_to_basket_postgres:

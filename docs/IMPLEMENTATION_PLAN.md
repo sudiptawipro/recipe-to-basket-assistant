@@ -2,6 +2,20 @@
 
 The goal is to produce a working, understandable vertical slice at every stage. Avoid building the entire system in one large pass.
 
+## Progress in this checkout
+
+- Stage 0: backend/extension shell, environment settings and developer instructions are in place.
+- Stage 1: dish/URL session API, provider-neutral recipe model, Gemini adapter, bounded page extraction and editable confirmation are implemented.
+- Stage 2: deterministic ingredient scaling/conversion/pantry arithmetic, CRUD API, SQLAlchemy models and PostgreSQL Alembic migrations are implemented. API tests use isolated SQLite fixtures; a local or hosted PostgreSQL database is still needed to exercise the actual PostgreSQL connection.
+- Stage 3: explicit workflow transitions, typed tool registry, state allowlists, bounded calls/timeouts and redacted tool invocation audit storage are implemented.
+- Stage 4: common adapter contract and fixture-backed Swiggy/Zepto catalogue search are implemented. This is mock-only; there is no live MCP connection.
+- Stage 5: exact candidate/pack-count preview, explicit cart approval, mock cart update and read-back verification are implemented.
+- Stage 6: separate approval bound to cart version, amount and delivery address; mock order status and duplicate-call idempotency are implemented. Delivery status is a mock `PLACED` result, not a real delivery.
+
+The full local mock journey works in the extension. Real retailer search/cart/checkout and delivery tracking still require connector onboarding and approved live adapters. The current API uses a fixed `local-user` identity and is a local learning build, not a deployed multi-user service.
+
+Each stage should have a learning demo and explanation. Use [LEARNING_GUIDE.md](LEARNING_GUIDE.md) alongside the acceptance criteria below.
+
 ## Stage 0 — Repository and local developer setup
 
 **Build**

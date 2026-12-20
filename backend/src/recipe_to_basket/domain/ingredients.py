@@ -1,0 +1,145 @@
+from decimal import Decimal
+
+from pydantic import BaseModel, Field
+
+from recipe_to_basket.domain.recipes import Ingredient, Recipe
+
+UNIT_ALIASES = {
+    "grams": "g",
+    "gram": "g",
+    "g": "g",
+    "kilograms": "kg",
+    "kilogram": "kg",
+    "kg": "kg",
+    "milliliters": "ml",
+    "milliliter": "ml",
+    "ml": "ml",
+    "liters": "l",
+    "liter": "l",
+    "l": "l",
+    "teaspoons": "tsp",
+    "teaspoon": "tsp",
+    "tsp": "tsp",
+    "tablespoons": "tbsp",
+    "tablespoon": "tbsp",
+    "tbsp": "tbsp",
+    "pieces": "piece",
+    "piece": "piece",
+    "pcs": "piece",
+    "cloves": "clove",
+    "clove": "clove",
+}
+TO_BASE = {
+    "kg": ("mass", Decimal(1000)),
+    "g": ("mass", Decimal(1)),
+    "l": ("volume", Decimal(1000)),
+    "ml": ("volume", Decimal(1)),
+    "tbsp": ("volume", Decimal(15)),
+    "tsp": ("volume", Decimal(5)),
+    "piece": ("count", Decimal(1)),
+    "clove": ("clove", Decimal(1)),
+}
+
+
+def canonical_name(name: str) -> str:
+    return " ".join(name.casefold().strip().split())
+
+
+def canonical_unit(unit: str | None) -> str | None:
+    if unit is None:
+        return None
+    key = unit.casefold().strip().rstrip(".")
+    return UNIT_ALIASES.get(key, key)
+
+
+def convert(quantity: Decimal, from_unit: str, to_unit: str) -> Decimal | None:
+    source, target = canonical_unit(from_unit), canonical_unit(to_unit)
+    if source not in TO_BASE or target not in TO_BASE or TO_BASE[source][0] != TO_BASE[target][0]:
+        return None
+    return quantity * TO_BASE[source][1] / TO_BASE[target][1]
+
+
+def normalise_ingredient(item: Ingredient) -> Ingredient:
+    return item.model_copy(
+        update={"name": canonical_name(item.name), "unit": canonical_unit(item.unit)}
+    )
+
+
+def scale_recipe(recipe: Recipe, servings: int) -> Recipe:
+    if servings < 1 or servings > 100:
+        raise ValueError("Servings must be between 1 and 100")
+    factor = Decimal(servings) / Decimal(recipe.servings)
+    return recipe.model_copy(
+        update={
+            "servings": servings,
+            "ingredients": [
+                item.model_copy(
+                    update={
+                        "quantity": item.quantity * factor if item.quantity is not None else None
+                    }
+                )
+                for item in recipe.ingredients
+            ],
+        }
+    )
+
+
+class PantryItem(BaseModel):
+    name: str = Field(min_length=1)
+    quantity: Decimal = Field(ge=0)
+    unit: str | None = None
+
+
+class MissingIngredient(BaseModel):
+    name: str
+    required_quantity: Decimal | None
+    pantry_quantity_used: Decimal
+    missing_quantity: Decimal | None
+    unit: str | None
+    uncertain: bool = False
+
+
+def calculate_missing(
+    required: list[Ingredient], pantry: list[PantryItem]
+) -> list[MissingIngredient]:
+    result = []
+    indexed: dict[str, list[PantryItem]] = {}
+    for item in pantry:
+        indexed.setdefault(canonical_name(item.name), []).append(item)
+    for ingredient in required:
+        need = normalise_ingredient(ingredient)
+        available = Decimal(0)
+        uncertain = need.quantity is None or need.unit is None
+        for stock in indexed.get(need.name, []):
+            stock_unit = canonical_unit(stock.unit)
+            if need.quantity is None or need.unit is None:
+                uncertain = True
+                continue
+            if stock_unit == need.unit:
+                available += stock.quantity
+            elif stock_unit and need.unit:
+                converted = convert(stock.quantity, stock_unit, need.unit)
+                if converted is not None:
+                    available += converted
+                else:
+                    uncertain = True
+            else:
+                uncertain = True
+        missing = (
+            max(Decimal(0), need.quantity - available)
+            if need.quantity is not None and need.unit is not None
+            else None
+        )
+        result.append(
+            MissingIngredient(
+                name=need.name,
+                required_quantity=need.quantity,
+                pantry_quantity_used=min(available, need.quantity)
+                if need.quantity is not None
+                else Decimal(0),
+                missing_quantity=missing,
+                unit=need.unit,
+                uncertain=uncertain,
+            )
+        )
+    return result
