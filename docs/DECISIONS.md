@@ -1,0 +1,29 @@
+# Architecture decisions
+
+This document records decisions so product intent does not get lost during implementation.
+
+| ID | Decision | Rationale | Status |
+|---|---|---|---|
+| D-001 | Product is a Recipe-to-Basket Assistant, not a recipe saver. | Core value is converting cooking intent into a retailer basket. | Accepted |
+| D-002 | Dish-first is the primary entry point; recipe URL clipping is secondary. | A single intent-driven experience supports both recipe discovery and clipping. | Accepted |
+| D-003 | Support one retailer per shopping session. | Keeps the first version focused and avoids multi-retailer orchestration. | Accepted |
+| D-004 | Swiggy Instamart is the first integration target; Zepto follows behind the same adapter contract. | Build one integration path first while retaining a clean extension point. | Proposed / validate access |
+| D-005 | No cross-retailer price comparison. | Explicitly excluded from product scope. | Accepted |
+| D-006 | PostgreSQL is the primary application database, hosted on Supabase initially. | Relational data fits users, pantry, recipes, sessions, approvals and order references. | Accepted |
+| D-007 | Use FastAPI, Pydantic, SQLAlchemy 2 and Alembic. | Typed Python API and maintainable relational persistence. | Accepted |
+| D-008 | Build an application-owned agent harness and bounded state machine first. | Makes the learning objectives visible and avoids unnecessary orchestration dependencies. | Accepted |
+| D-009 | Put LLM providers behind an adapter. | Avoids provider lock-in and enables mocked model tests. | Accepted |
+| D-010 | Use MCP client adapters for retailer integrations where official access is authorised. | Provides a standard integration boundary without coupling domain logic to retailer schemas. | Proposed / validate current docs |
+| D-011 | Ask for confirmation before cart mutation and separate fresh approval before checkout. | Cart changes affect an external account; ordering is a consequential financial action. | Accepted |
+| D-012 | Do not scrape logged-in retailer pages or store retailer passwords/OTP/payment data. | Security, privacy and reliability. | Accepted |
+
+## Open decisions to resolve during implementation
+
+1. Which LLM provider/model to use first (keep it configurable regardless).
+2. Authentication approach for our own application and Chrome extension.
+3. Exact recipe extraction fallback and URL-fetching protections.
+4. Current Swiggy Instamart and Zepto production access requirements, OAuth registration and permitted use.
+5. Whether retailer cart mutation and checkout APIs support idempotency keys or version checks.
+6. Whether to use Supabase Auth or a separate application auth provider.
+
+Do not quietly change an accepted decision. Update this file and explain the trade-off in the implementation PR/commit.

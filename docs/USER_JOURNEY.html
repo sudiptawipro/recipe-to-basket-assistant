@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Recipe to Basket — User Journey</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f7f3eb;--paper:#fffdf8;--ink:#292d25;--muted:#74766d;--olive:#344536;--olive2:#e7ecdf;--terra:#bd694d;--terraLight:#f5e6dd;--line:#e5ded2;--gold:#c39a57}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:'DM Sans',sans-serif}
+header{background:var(--olive);color:#fff9ed;padding:36px max(22px,calc((100vw - 1120px)/2)) 32px}
+.kicker{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#d7c6a7;font-weight:700}
+h1{font:700 clamp(30px,4vw,46px)/1.12 'Playfair Display',serif;margin:12px 0}
+header p{max-width:850px;line-height:1.7;color:#e8e6db;margin:0;font-size:15px}
+main{max-width:1120px;margin:auto;padding:30px 20px 64px}
+h2{font:700 27px 'Playfair Display';margin:0 0 8px}
+.lead{color:var(--muted);font-size:14px;line-height:1.65;margin:0 0 20px;max-width:900px}
+.legend{display:flex;gap:15px;flex-wrap:wrap;margin:0 0 16px;color:var(--muted);font-size:11px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}.gold{background:var(--gold)}.green{background:var(--olive)}.red{background:var(--terra)}
+.journey{display:grid;gap:14px}
+.row{display:grid;grid-template-columns:54px minmax(190px,1.1fr) minmax(230px,1.35fr) minmax(200px,1.15fr);gap:13px;align-items:stretch}
+.num{background:var(--olive);color:white;border-radius:13px;display:grid;place-items:center;font:700 20px 'Playfair Display';min-height:100%}
+.cell{background:var(--paper);border:1px solid var(--line);border-radius:13px;padding:15px}
+.cell h3{margin:0 0 6px;font-size:14px}.cell p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.58}
+.cell.user{border-top:3px solid var(--gold)}.cell.tech{border-top:3px solid var(--olive)}.cell.learn{border-top:3px solid var(--terra)}
+.label{font-size:10px;letter-spacing:.11em;text-transform:uppercase;font-weight:700;color:var(--muted);margin-bottom:7px}
+.note{padding:15px 17px;background:var(--olive2);border:1px solid #d9e1d2;border-radius:13px;margin-top:18px;font-size:13px;line-height:1.65;color:#4e594a}
+footer{margin-top:28px;border-top:1px solid var(--line);padding-top:16px;color:var(--muted);font-size:11px;line-height:1.6}
+@media(max-width:760px){.row{grid-template-columns:42px 1fr}.row .cell{grid-column:2}.num{grid-row:1/4}}
+</style></head>
+<body>
+<header>
+ <div class="kicker">A practical agentic AI assignment</div>
+ <h1>From “I want to cook this”<br>to a shopping basket.</h1>
+ <p>We will build a Chrome extension that understands a dish, works out the ingredients, checks what the user already has, and prepares a basket in Swiggy Instamart or Zepto. Each step teaches a practical concept used to build reliable AI agents.</p>
+</header>
+<main>
+ <h2>Follow the user, understand the technology</h2>
+ <p class="lead">Read each row from left to right. First, what the person does; then, what our software does; finally, the agentic AI concept we learn by implementing it.</p>
+ <div class="legend"><span><i class="dot gold"></i>User action</span><span><i class="dot green"></i>How we implement it</span><span><i class="dot red"></i>What we learn</span></div>
+ <div class="journey">
+  <div class="row"><div class="num">1</div><div class="cell user"><div class="label">User action</div><h3>Tell us what to cook</h3><p>“I want to make chicken Thai green curry for four.” Or paste a recipe website link.</p></div><div class="cell tech"><div class="label">How we implement it</div><h3>Capture the request</h3><p>The Chrome side panel collects the text or URL and sends it to our Python backend through an API.</p></div><div class="cell learn"><div class="label">What we learn</div><h3>Agent input & context</h3><p>How an agent receives a goal, user input and context. Also: browser extension-to-backend communication.</p></div></div>
+
+  <div class="row"><div class="num">2</div><div class="cell user"><div class="label">User action</div><h3>Review the recipe</h3><p>The assistant shows a recipe and asks about servings or preferences if needed.</p></div><div class="cell tech"><div class="label">How we implement it</div><h3>Understand and structure</h3><p>For a URL, extract recipe data from the page. For a dish idea, ask an LLM to create a recipe. Return predictable JSON.</p></div><div class="cell learn"><div class="label">What we learn</div><h3>LLM + structured output</h3><p>Prompting, schema validation, Pydantic models, and why an agent should not rely only on free-form text.</p></div></div>
+
+  <div class="row"><div class="num">3</div><div class="cell user"><div class="label">User action</div><h3>Confirm ingredients</h3><p>The user sees a clear list with amounts, units and optional ingredients.</p></div><div class="cell tech"><div class="label">How we implement it</div><h3>Clean and standardise</h3><p>Convert different wording and units into a consistent ingredient format; scale amounts for the chosen number of servings.</p></div><div class="cell learn"><div class="label">What we learn</div><h3>Validation & deterministic tools</h3><p>Build reliable Python functions, validate data, handle units, and use tools for tasks that need exact results.</p></div></div>
+
+  <div class="row"><div class="num">4</div><div class="cell user"><div class="label">User action</div><h3>Tell us what is already at home</h3><p>The user maintains a pantry list and updates it when something runs out.</p></div><div class="cell tech"><div class="label">How we implement it</div><h3>Check the pantry</h3><p>Read pantry items from our <b>PostgreSQL database</b> and remove ingredients the user already has from the shopping list. The same database stores user preferences, saved recipes and basket workflow state.</p></div><div class="cell learn"><div class="label">What we learn</div><h3>State, memory & database tools</h3><p>Difference between current conversation context and persistent application data. Learn how an agent uses a tool to read and update a database.</p></div></div>
+
+  <div class="row"><div class="num">5</div><div class="cell user"><div class="label">User action</div><h3>Choose Swiggy or Zepto</h3><p>The user selects one retailer and confirms the delivery location / serviceability.</p></div><div class="cell tech"><div class="label">How we implement it</div><h3>Connect to a retailer</h3><p>Our backend uses the retailer's approved sign-in and integration. It checks which services are available for the user.</p></div><div class="cell learn"><div class="label">What we learn</div><h3>Integrations & authentication</h3><p>OAuth, delegated access, API permissions, and why we never store a user's retailer password.</p></div></div>
+
+  <div class="row"><div class="num">6</div><div class="cell user"><div class="label">User action</div><h3>See matching products</h3><p>For example, the ingredient “coconut milk” is matched to an available product and pack size.</p></div><div class="cell tech"><div class="label">How we implement it</div><h3>Search the retailer catalogue</h3><p>The agent calls a search tool through the retailer's MCP integration, then ranks likely matches and asks when uncertain.</p></div><div class="cell learn"><div class="label">What we learn</div><h3>Tool calling & MCP</h3><p>How an LLM requests a tool, how the harness executes it, and how MCP connects our application to retailer tools.</p></div></div>
+
+  <div class="row"><div class="num">7</div><div class="cell user"><div class="label">User action</div><h3>Review the basket</h3><p>The user checks products and quantities before they are added to the retailer cart.</p></div><div class="cell tech"><div class="label">How we implement it</div><h3>Update and verify the cart</h3><p>The backend calls the retailer cart tool, then reads the cart again to verify what was actually added.</p></div><div class="cell learn"><div class="label">What we learn</div><h3>Tool execution & verification</h3><p>Tool arguments, API responses, error handling, retries, workflow state and verifying outcomes rather than assuming success.</p></div></div>
+
+  <div class="row"><div class="num">8</div><div class="cell user"><div class="label">User action</div><h3>Approve before ordering</h3><p>The user sees the final amount and delivery details, then explicitly confirms the order.</p></div><div class="cell tech"><div class="label">How we implement it</div><h3>Pause, approve, then checkout</h3><p>The workflow pauses for approval. After confirmation, the backend re-checks the cart and invokes the checkout tool.</p></div><div class="cell learn"><div class="label">What we learn</div><h3>Human-in-the-loop & guardrails</h3><p>Approval gates, tool permissions, safe execution, audit logs, idempotency and protection against duplicate orders.</p></div></div>
+ </div>
+ <div class="note"><b>Database choice — PostgreSQL.</b> It will be our single source of truth for users, pantry inventory, saved recipes, preferences and workflow/order records. We can start with a managed PostgreSQL service such as Supabase, while our FastAPI backend accesses it through SQLAlchemy. We do not need a vector database or Redis for the first version.</div>
+ <div class="note"><b>One important rule:</b> the assistant can prepare the basket, but it must never place an order without a separate, clear user approval after showing the final cart and payable amount.</div>
+ <footer>Learning architecture for the Recipe-to-Basket Assistant · Proposed stack: Chrome Extension (TypeScript) · FastAPI (Python) · Pydantic · Agent harness / tool registry · PostgreSQL · MCP client adapters · Swiggy Instamart and Zepto integrations. Retailer production access and ordering permissions must be confirmed before launch.</footer>
+</main>
+</body></html>

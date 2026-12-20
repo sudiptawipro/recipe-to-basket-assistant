@@ -1,0 +1,123 @@
+# Implementation plan
+
+The goal is to produce a working, understandable vertical slice at every stage. Avoid building the entire system in one large pass.
+
+## Stage 0 — Repository and local developer setup
+
+**Build**
+- Create a clear monorepo layout for the FastAPI backend and Chrome extension.
+- Add environment configuration, linting/formatting, test commands and local development instructions.
+- Add a minimal health endpoint and extension shell.
+
+**Learn**
+- Project structure, Python packaging, TypeScript build, extension Manifest V3, API contracts and developer tooling.
+
+**Done when**
+- Backend starts locally and `/health` responds.
+- Extension loads unpacked in Chrome and opens its side panel.
+- No secrets are committed; tests/lint commands are documented.
+
+## Stage 1 — Dish or recipe URL to structured recipe
+
+**Build**
+- Side panel input for dish prompt or recipe URL.
+- FastAPI session creation endpoint.
+- Recipe extraction: schema.org Recipe JSON-LD first, page parsing fallback, then LLM extraction if required.
+- Dish-to-recipe generation through provider-neutral LLM adapter.
+- Pydantic recipe/ingredient schemas and UI review for title and servings.
+
+**Learn**
+- LLM prompt design, structured output, schema validation, model adapters, content scripts and browser-to-backend messaging.
+
+**Done when**
+- Both entry points return a validated recipe structure.
+- Invalid/incomplete model output is handled safely.
+- User can edit/confirm servings and recipe content.
+
+## Stage 2 — Ingredient normalisation and pantry
+
+**Build**
+- Canonical ingredient model.
+- Deterministic serving scaling and unit conversions where conversion is valid.
+- PostgreSQL schema + Alembic migration.
+- Pantry CRUD and missing-ingredient calculation.
+
+**Learn**
+- Typed Python services, database modelling, SQLAlchemy, migrations, state, persistence and internal tools.
+
+**Done when**
+- Serving scaling and supported unit conversions have tests.
+- Pantry subtraction is traceable and does not silently discard uncertain matches.
+- User can correct pantry quantity and missing-item results.
+
+## Stage 3 — Agent harness and tool registry
+
+**Build**
+- Explicit workflow state machine.
+- Tool registry with typed schemas, permission metadata and safe handlers.
+- Bounded LLM/tool execution loop with step limits, timeouts and safe error handling.
+- Tool invocation and workflow audit metadata.
+
+**Learn**
+- Agent harness, tool calling, context construction, orchestration, validation, state transitions, observability and evaluations.
+
+**Done when**
+- Agent can invoke only tools allowed for the current state.
+- Tool arguments/results are validated.
+- Max-steps and timeouts prevent runaway loops.
+- Unit tests cover valid and invalid transitions.
+
+## Stage 4 — Retailer search (Swiggy first, then Zepto)
+
+**Build**
+- Common retailer adapter interface.
+- Mock adapter and fixtures first.
+- Verify current official Swiggy Instamart MCP access/authentication requirements and implement only with approved access.
+- Investigate Zepto MCP access, OAuth redirect support and terms; implement behind the same interface once verified.
+- Search products for missing ingredients and show candidates with pack sizes/variants.
+
+**Learn**
+- MCP clients and servers, tool discovery/calls, OAuth, adapter pattern, external API contracts and integration testing.
+
+**Done when**
+- The same internal search operation works with mock adapters and the approved live adapter.
+- User chooses one retailer for a session.
+- Ambiguous product matches require user selection.
+- No price comparison logic is present.
+
+## Stage 5 — Cart update and verification
+
+**Build**
+- Product selection UI and cart approval event.
+- Retailer add-to-cart tool.
+- Cart read-back and reconciliation against requested selections.
+- Clear handling for unavailable, changed or rejected products.
+
+**Learn**
+- Side-effecting tools, verification, idempotency, retries, external state reconciliation and approval gates.
+
+**Done when**
+- No cart mutation occurs until the user approves exact items and quantities.
+- App reads the retailer cart after mutation and shows the actual result.
+- Failure paths do not cause duplicate additions where the retailer supports idempotency or reconciliation.
+
+## Stage 6 — Explicit checkout approval and order status
+
+**Build**
+- Final cart summary with delivery details and current payable total.
+- Approval bound to cart version/summary and exact address/amount.
+- Revalidation immediately before checkout.
+- Checkout and order status only through an approved retailer integration.
+
+**Learn**
+- Human-in-the-loop execution, high-impact action controls, audit trails, idempotency and recovery from ambiguous outcomes.
+
+**Done when**
+- Checkout is technically blocked without fresh approval.
+- Stale approval is rejected if cart, address or amount changes.
+- Timeout recovery checks order status before retrying.
+- Automated tests use mock tools only and never place real orders.
+
+## First coding task for Codex
+
+Start with Stage 0 only. Inspect the repository and design docs, propose the exact folder layout and dependencies, then implement the minimum runnable skeleton. Do not jump directly to live Swiggy or Zepto integration. Do not generate credentials or assume production access.
