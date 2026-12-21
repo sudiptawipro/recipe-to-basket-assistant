@@ -1,7 +1,6 @@
 import hashlib
 import hmac
 import logging
-import re
 import secrets
 from decimal import Decimal
 from typing import Literal
@@ -37,6 +36,7 @@ from recipe_to_basket.domain.products import (
 from recipe_to_basket.domain.recipes import CreateSessionRequest, Recipe, RecipeSession
 from recipe_to_basket.integrations.llm import recipe_provider
 from recipe_to_basket.integrations.retailers import retailer_adapter
+from recipe_to_basket.integrations.swiggy_adapter import SwiggyInstamartAdapter
 from recipe_to_basket.integrations.swiggy_mcp import SwiggyError, swiggy_mcp
 from recipe_to_basket.persistence.audit import make_tool_audit_sink
 from recipe_to_basket.persistence.database import get_db
@@ -128,9 +128,11 @@ def _harness(db: Session, session: ShoppingSessionRow) -> Harness:
     Every tool runs only in the workflow states its spec allows, whatever the route does.
     The adapter is looked up per request so tests can swap it.
     """
-    adapter = (
-        retailer_adapter(Retailer(session.selected_retailer)) if session.selected_retailer else None
-    )
+    adapter = None
+    if session.selected_retailer == Retailer.SWIGGY_INSTAMART.value:
+        adapter = SwiggyInstamartAdapter(swiggy_mcp, session.retailer_address_id)
+    elif session.selected_retailer:
+        adapter = retailer_adapter(Retailer(session.selected_retailer))
     return Harness(
         build_registry(adapter),
         max_calls=MAX_TOOL_CALLS_PER_REQUEST,
@@ -441,88 +443,29 @@ async def search_products(
             raise HTTPException(
                 status_code=422, detail="Choose a saved Swiggy address before searching"
             )
-        session.retailer_address_id = request.address_id
         if len(searchable) > 20:
             raise HTTPException(
                 status_code=422, detail="Search is limited to 20 missing ingredients at a time"
             )
-        results = []
-        try:
-            for item in searchable:
-                raw = await swiggy_mcp.call_tool(
-                    "search_products",
-                    {"query": item["ingredient_name"], "addressId": request.address_id},
-                )
-                candidates = []
-                for product in raw.get("products", []):
-                    for variation in product.get("variations", []):
-                        sku_id, spin_id = variation.get("skuId"), variation.get("spinId")
-                        if not isinstance(sku_id, str) or not isinstance(spin_id, str):
-                            continue
-                        quantity_description = str(variation.get("quantityDescription", "1 piece"))
-                        amount_match = re.search(
-                            r"([0-9]+(?:\.[0-9]+)?)\s*([a-zA-Z]+)", quantity_description
-                        )
-                        pack_quantity = (
-                            Decimal(amount_match.group(1)) if amount_match else Decimal(1)
-                        )
-                        pack_unit = amount_match.group(2).casefold() if amount_match else "piece"
-                        price = variation.get("price", {})
-                        candidates.append(
-                            ProductCandidate(
-                                retailer=Retailer.SWIGGY_INSTAMART,
-                                retailer_product_id=sku_id,
-                                retailer_variant_id=spin_id,
-                                ingredient_name=item["ingredient_name"],
-                                display_name=str(
-                                    variation.get("displayName")
-                                    or product.get("displayName")
-                                    or item["ingredient_name"]
-                                ),
-                                brand=variation.get("brandName") or product.get("brand"),
-                                pack_quantity=max(pack_quantity, Decimal("0.001")),
-                                pack_unit=pack_unit,
-                                available=bool(
-                                    variation.get(
-                                        "isInStockAndAvailable", product.get("isAvail", False)
-                                    )
-                                ),
-                                confidence=Decimal("0.95"),
-                                reason="Live Swiggy Instamart result",
-                                unit_price=Decimal(
-                                    str(price.get("offerPrice", price.get("mrp", 0)))
-                                ),
-                            )
-                        )
-                results.append(
-                    IngredientProductResults(
-                        ingredient_name=item["ingredient_name"],
-                        missing_quantity=item["missing_quantity"],
-                        unit=item["unit"],
-                        candidates=rank_product_candidates(
-                            candidates,
-                            item["ingredient_name"],
-                            item["missing_quantity"],
-                            item["unit"],
-                        ),
-                    )
-                )
-        except SwiggyError as error:
-            raise HTTPException(status_code=502, detail=str(error)) from error
-    else:
+        session.retailer_address_id = request.address_id
+        harness = _harness(db, session)  # rebuilt so the adapter uses the chosen address
+    try:
         found = await harness.call(
             "retailer_search_products", {"items": searchable}, WorkflowState(session.state)
         )
-        results = [
-            item.model_copy(
-                update={
-                    "candidates": rank_product_candidates(
-                        item.candidates, item.ingredient_name, item.missing_quantity, item.unit
-                    )
-                }
-            )
-            for item in found.results
-        ]
+    except SwiggyError as error:
+        db.commit()  # keeps the SQLite audit row of the failed call
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    results = [
+        item.model_copy(
+            update={
+                "candidates": rank_product_candidates(
+                    item.candidates, item.ingredient_name, item.missing_quantity, item.unit
+                )
+            }
+        )
+        for item in found.results
+    ]
     for item in results:
         for candidate in item.candidates:
             db.add(
