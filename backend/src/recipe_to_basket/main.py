@@ -27,6 +27,8 @@ from recipe_to_basket.domain.products import (
     CartSelection,
     IngredientProductResults,
     OrderResult,
+    PaymentOption,
+    PendingPayment,
     ProductCandidate,
     Retailer,
     RetailerCart,
@@ -117,12 +119,22 @@ async def tool_denied(_: Request, __: ToolDeniedError) -> JSONResponse:
     )
 
 
+@app.exception_handler(SwiggyError)
+async def swiggy_failed(_: Request, error: SwiggyError) -> JSONResponse:
+    return JSONResponse(status_code=502, content={"detail": str(error)})
+
+
+@app.exception_handler(TimeoutError)
+async def tool_timed_out(_: Request, error: TimeoutError) -> JSONResponse:
+    return JSONResponse(status_code=504, content={"detail": str(error) or "A tool timed out"})
+
+
 @app.exception_handler(ToolLimitError)
 async def tool_limit(_: Request, __: ToolLimitError) -> JSONResponse:
     return JSONResponse(status_code=409, content={"detail": "Tool-call limit reached"})
 
 
-def _harness(db: Session, session: ShoppingSessionRow) -> Harness:
+def _harness(db: Session, session: ShoppingSessionRow, memory: dict | None = None) -> Harness:
     """One bounded, audited harness per request.
 
     Every tool runs only in the workflow states its spec allows, whatever the route does.
@@ -130,7 +142,7 @@ def _harness(db: Session, session: ShoppingSessionRow) -> Harness:
     """
     adapter = None
     if session.selected_retailer == Retailer.SWIGGY_INSTAMART.value:
-        adapter = SwiggyInstamartAdapter(swiggy_mcp, session.retailer_address_id)
+        adapter = SwiggyInstamartAdapter(swiggy_mcp, session.retailer_address_id, memory)
     elif session.selected_retailer:
         adapter = retailer_adapter(Retailer(session.selected_retailer))
     return Harness(
@@ -496,7 +508,8 @@ class OrderApprovalRequest(BaseModel):
     cart_version: str = Field(min_length=1, max_length=64)
     payable_amount: Decimal = Field(ge=0)
     delivery_address: str = Field(min_length=8, max_length=500)
-    payment_method: Literal["cash_on_delivery_mock", "upi_handoff_mock"] = "cash_on_delivery_mock"
+    # Key of one option from GET /payment-options; checked again against fresh options.
+    payment_method: str = Field(default="cash_on_delivery_mock", min_length=1, max_length=120)
     approved: Literal[True]
 
 
@@ -505,12 +518,14 @@ class OrderResponse(BaseModel):
     status: str
     retailer: Retailer
     delivery_status: str
+    payment: PendingPayment | None = None
+    message: str | None = None
 
 
-def _order_approval_hash(request: OrderApprovalRequest) -> str:
+def _order_approval_hash(request: OrderApprovalRequest, address_id: str | None) -> str:
     message = (
         f"{request.cart_version}|{request.payable_amount}|{request.delivery_address.strip()}|"
-        f"{request.payment_method}"
+        f"{address_id or ''}|{request.payment_method}"
     ).encode()
     return hmac.new(_APPROVAL_HASH_KEY, message, hashlib.sha256).hexdigest()
 
@@ -563,14 +578,6 @@ async def _build_cart(
     )
 
 
-def _require_mock_cart_only(session: ShoppingSessionRow) -> None:
-    if session.selected_retailer == Retailer.SWIGGY_INSTAMART.value:
-        raise HTTPException(
-            status_code=409,
-            detail="Live Swiggy cart updates are not enabled yet. No retailer cart was changed.",
-        )
-
-
 async def _read_cart(
     harness: Harness,
     session: ShoppingSessionRow,
@@ -586,12 +593,26 @@ async def _read_cart(
 
 
 async def _order_status(
-    harness: Harness, session: ShoppingSessionRow, approval_id: str
+    harness: Harness,
+    session: ShoppingSessionRow,
+    approval_id: str,
+    cart: RetailerCart | None = None,
 ) -> OrderResult | None:
     lookup = await harness.call(
-        "retailer_get_order_status", {"approval_id": approval_id}, WorkflowState(session.state)
+        "retailer_get_order_status",
+        {"approval_id": approval_id, "cart": cart},
+        WorkflowState(session.state),
     )
     return lookup.order
+
+
+async def _payment_options(harness: Harness, session: ShoppingSessionRow) -> list[PaymentOption]:
+    found = await harness.call("retailer_get_payment_options", {}, WorkflowState(session.state))
+    return found.options
+
+
+def _snapshot(session: ShoppingSessionRow) -> RetailerCart | None:
+    return RetailerCart.model_validate(session.cart_snapshot) if session.cart_snapshot else None
 
 
 @app.post("/api/v1/sessions/{session_id}/cart/preview", response_model=RetailerCart, tags=["cart"])
@@ -601,7 +622,6 @@ async def preview_cart(
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    _require_mock_cart_only(session)
     if session.state != WorkflowState.PRODUCTS_AWAITING_CONFIRMATION.value:
         raise HTTPException(status_code=409, detail="Product choices are not ready for cart review")
     cart = await _build_cart(session, request.selections, db, _harness(db, session))
@@ -616,7 +636,6 @@ async def approve_cart(
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    _require_mock_cart_only(session)
     harness = _harness(db, session)
     if session.state == WorkflowState.PRODUCTS_CONFIRMED.value:
         if not session.selected_retailer or not session.cart_version:
@@ -630,6 +649,7 @@ async def approve_cart(
                 detail="Cart update result is ambiguous; read back the cart before retrying",
             )
         session.cart_snapshot = recovered.model_dump(mode="json")
+        session.cart_version = recovered.cart_version
         session.state = transition(
             WorkflowState.PRODUCTS_CONFIRMED, WorkflowState.CART_UPDATED
         ).value
@@ -652,13 +672,20 @@ async def approve_cart(
         )
     except TimeoutError:
         recovered = await _read_cart(harness, session, cart.cart_version)
-        if recovered is None:
+        wanted = {item.product.retailer_variant_id for item in cart.items}
+        if recovered is None or (
+            recovered.live
+            and not wanted <= {item.product.retailer_variant_id for item in recovered.items}
+        ):
             raise HTTPException(
                 status_code=503,
-                detail="Cart update result is ambiguous; no duplicate update was sent",
+                detail="Cart update result is ambiguous; no duplicate update was sent. "
+                "Read back the cart before trying again.",
             )
         cart = recovered
     session.cart_snapshot = cart.model_dump(mode="json")
+    # A live retailer's cart after the update is the truth: later approvals bind to it.
+    session.cart_version = cart.cart_version
     session.state = transition(WorkflowState.PRODUCTS_CONFIRMED, WorkflowState.CART_UPDATED).value
     db.commit()
     return cart
@@ -669,7 +696,6 @@ async def get_cart(session_id: str, db: Session = Depends(get_db)) -> RetailerCa
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    _require_mock_cart_only(session)
     if not session.selected_retailer or not session.cart_version:
         raise HTTPException(status_code=409, detail="No cart is ready for verification")
     stored_cart = (
@@ -710,38 +736,39 @@ async def approve_order(
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    _require_mock_cart_only(session)
     if not session.selected_retailer or not session.cart_version or not session.cart_snapshot:
         raise HTTPException(status_code=409, detail="No verified cart is available")
-    harness = _harness(db, session)
+    memory = dict(session.payment_ref or {})
+    harness = _harness(db, session, memory)
+    retailer = Retailer(session.selected_retailer)
     if session.state == WorkflowState.ORDER_SUBMITTED.value and session.approval_hash:
-        recovered = await _order_status(harness, session, session.approval_hash)
+        if session.order_status == "PENDING_PAYMENT":
+            raise HTTPException(
+                status_code=409, detail="Payment is pending; check the payment status instead"
+            )
+        # A checkout was sent and its outcome is unknown: look it up, never send it again.
+        recovered = await _order_status(harness, session, session.approval_hash, _snapshot(session))
         if recovered is None:
             raise HTTPException(
                 status_code=503,
-                detail="Order status is still ambiguous; no checkout retry was sent",
+                detail="Order status is still unknown; check your orders in the Swiggy app. "
+                "No second checkout was sent.",
             )
-        session.order_id, session.order_status = recovered.order_id, recovered.status
-        session.state = transition(
-            WorkflowState.ORDER_SUBMITTED, WorkflowState.ORDER_CONFIRMED
-        ).value
+        _record_order(session, recovered)
         db.commit()
-        return OrderResponse(
-            order_id=recovered.order_id,
-            status=recovered.status,
-            retailer=Retailer(session.selected_retailer),
-            delivery_status=recovered.delivery_status,
-        )
+        return _order_response(session, recovered)
     if session.order_id:
         return OrderResponse(
             order_id=session.order_id,
             status=session.order_status or "UNKNOWN",
-            retailer=Retailer(session.selected_retailer),
+            retailer=retailer,
             delivery_status="PLACED",
         )
-    cart = await _read_cart(
-        harness, session, session.cart_version, RetailerCart.model_validate(session.cart_snapshot)
-    )
+    if session.state != WorkflowState.CART_VERIFIED.value:
+        raise HTTPException(
+            status_code=409, detail="Read back and verify the cart before checkout approval"
+        )
+    cart = await _read_cart(harness, session, session.cart_version, _snapshot(session))
     if cart is None:
         raise HTTPException(
             status_code=502, detail="Retailer cart could not be read before checkout"
@@ -765,11 +792,20 @@ async def approve_order(
         raise HTTPException(
             status_code=409, detail="Cart changed; review it and approve the current amount again"
         )
-    if session.state != WorkflowState.CART_VERIFIED.value:
+    # The approval names one payment option; it must still be on offer right now.
+    payment = next(
+        (
+            option
+            for option in await _payment_options(harness, session)
+            if option.key == request.payment_method
+        ),
+        None,
+    )
+    if payment is None:
         raise HTTPException(
-            status_code=409, detail="Read back and verify the cart before checkout approval"
+            status_code=409, detail="That payment method is no longer offered; choose again"
         )
-    approval_hash = _order_approval_hash(request)
+    approval_hash = _order_approval_hash(request, session.retailer_address_id)
     session.approval_hash = approval_hash
     session.state = transition(
         WorkflowState.CART_VERIFIED, WorkflowState.AWAITING_ORDER_APPROVAL
@@ -781,25 +817,131 @@ async def approve_order(
     try:
         order_result = await harness.call(
             "retailer_checkout",
-            {"cart": cart, "approval_id": approval_hash, "cart_version": request.cart_version},
+            {
+                "cart": cart,
+                "approval_id": approval_hash,
+                "cart_version": request.cart_version,
+                "payment": payment,
+            },
             WorkflowState(session.state),
         )
     except TimeoutError:
-        order_result = await _order_status(harness, session, approval_hash)
+        session.payment_ref = dict(memory)
+        db.commit()
+        order_result = await _order_status(harness, session, approval_hash, cart)
         if order_result is None:
             raise HTTPException(
                 status_code=503,
-                detail="Order status is ambiguous; status will be checked before any retry",
-            )
-    session.order_id = order_result.order_id
-    session.order_status = order_result.status
-    session.state = transition(WorkflowState.ORDER_SUBMITTED, WorkflowState.ORDER_CONFIRMED).value
+                detail="Order status is unknown; it will be looked up, never resent. "
+                "Check your orders in the Swiggy app before trying again.",
+            ) from None
+    except SwiggyError as error:
+        # The retailer answered with an error. Look for an order before allowing a new try.
+        found = await _order_status(harness, session, approval_hash, cart)
+        if found is None:
+            session.state = WorkflowState.CART_VERIFIED.value
+            session.approval_hash = None
+            session.payment_ref = None
+            db.commit()
+            raise HTTPException(
+                status_code=502,
+                detail=f"{error} No order was found, so you can review and approve again.",
+            ) from error
+        order_result = found
+    session.payment_ref = dict(memory)
+    _record_order(session, order_result)
     db.commit()
+    return _order_response(session, order_result)
+
+
+def _record_order(session: ShoppingSessionRow, result: OrderResult) -> None:
+    session.order_id = result.order_id
+    session.order_status = result.status
+    if result.payment is not None:
+        session.payment_ref = {
+            **(session.payment_ref or {}),
+            "paas_id": result.payment.paas_id,
+            "transaction_id": result.payment.transaction_id,
+        }
+    if result.status == "PENDING_PAYMENT":
+        return  # stays ORDER_SUBMITTED until the payment reaches a final state
+    if result.status in {"FAILED", "PAYMENT_FAILED"}:
+        session.state = transition(WorkflowState.ORDER_SUBMITTED, WorkflowState.FAILED).value
+    else:
+        session.state = transition(
+            WorkflowState.ORDER_SUBMITTED, WorkflowState.ORDER_CONFIRMED
+        ).value
+
+
+def _order_response(session: ShoppingSessionRow, result: OrderResult) -> OrderResponse:
     return OrderResponse(
+        order_id=result.order_id,
+        status=result.status,
+        retailer=Retailer(session.selected_retailer),
+        delivery_status=result.delivery_status,
+        payment=result.payment,
+        message=result.message,
+    )
+
+
+@app.get(
+    "/api/v1/sessions/{session_id}/payment-options",
+    response_model=list[PaymentOption],
+    tags=["orders"],
+)
+async def payment_options(session_id: str, db: Session = Depends(get_db)) -> list[PaymentOption]:
+    session = db.get(ShoppingSessionRow, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if session.state != WorkflowState.CART_VERIFIED.value:
+        raise HTTPException(status_code=409, detail="Verify the cart before choosing payment")
+    options = await _payment_options(_harness(db, session), session)
+    db.commit()  # keeps the SQLite audit row; nothing else changed
+    return options
+
+
+class PaymentStatusResponse(BaseModel):
+    order_id: str
+    status: str
+    terminal: bool
+    message: str | None = None
+
+
+@app.post(
+    "/api/v1/sessions/{session_id}/payment/status",
+    response_model=PaymentStatusResponse,
+    tags=["orders"],
+)
+async def payment_status(session_id: str, db: Session = Depends(get_db)) -> PaymentStatusResponse:
+    session = db.get(ShoppingSessionRow, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if (
+        session.state != WorkflowState.ORDER_SUBMITTED.value
+        or session.order_status != "PENDING_PAYMENT"
+        or not session.order_id
+        or not session.payment_ref
+    ):
+        raise HTTPException(status_code=409, detail="No payment is pending for this session")
+    status = await _harness(db, session).call(
+        "retailer_check_payment",
+        {"order_id": session.order_id, "payment_ref": session.payment_ref},
+        WorkflowState(session.state),
+    )
+    if status.success and status.confirmed:
+        session.order_status = "ORDER_CONFIRMED"
+        session.state = transition(
+            WorkflowState.ORDER_SUBMITTED, WorkflowState.ORDER_CONFIRMED
+        ).value
+    elif status.failure:
+        session.order_status = "PAYMENT_FAILED"
+        session.state = transition(WorkflowState.ORDER_SUBMITTED, WorkflowState.FAILED).value
+    db.commit()
+    return PaymentStatusResponse(
         order_id=session.order_id,
         status=session.order_status,
-        retailer=Retailer(session.selected_retailer),
-        delivery_status=order_result.delivery_status,
+        terminal=status.terminal or status.confirmed,
+        message=status.message,
     )
 
 

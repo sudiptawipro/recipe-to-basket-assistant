@@ -1,10 +1,10 @@
 # Retailer connector setup guide
 
-This guide is for learning the official MCP onboarding paths. Swiggy Instamart now supports official sign-in and live read-only product search. Its cart and checkout are still disabled. Zepto remains mock-only.
+This guide is for learning the official MCP onboarding paths. Swiggy Instamart now runs live on your own account: sign-in, search, cart update, payment choice and checkout, each behind its own approval. Zepto remains mock-only.
 
 ## What we have built
 
-The backend has one internal retailer interface and fixture-backed mock implementations. The Swiggy Instamart adapter now uses the official MCP endpoint for OAuth and live catalogue search. Its tokens stay in backend process memory, and live cart/order calls are blocked. Zepto still uses mock catalogue/cart/order. Product records contain retailer SKU/variation identifiers, brand, pack size and availability. The Chrome extension never holds retailer credentials.
+The backend has one internal retailer interface and fixture-backed mock implementations. The Swiggy Instamart adapter now uses the official MCP endpoint for OAuth, search, cart, payment options and checkout. Its tokens stay in backend process memory. Zepto still uses mock catalogue/cart/order. Product records contain retailer SKU/variation identifiers, brand, pack size and availability. The Chrome extension never holds retailer credentials.
 
 Start the local API and extension using the README. Before retailer work, verify the recipe and pantry steps with the mock endpoints. No retailer OTP or payment information belongs in this project.
 
@@ -18,10 +18,24 @@ Learning sequence:
 2. Start the backend and select Swiggy Instamart in the extension. Click **Connect your Swiggy account**. The backend registers a public OAuth client dynamically and redirects to Swiggy.
 3. Complete the OAuth consent in Swiggy's browser page. Enter any phone verification there; our app must never ask you to send us an OTP. The callback is `http://localhost:8000/api/v1/retailers/swiggy/callback`.
 4. Return to the extension and click **Refresh saved addresses**. Choose the address for the search, then search missing ingredients. The app calls the read-only `get_addresses` and `search_products` tools on `https://mcp.swiggy.com/im`.
-5. Review live SKU/variant choices. Cart updates and checkout are deliberately blocked in this implementation; do not expect the mock checkout controls to place a real order.
+5. Review live SKU/variant choices. From here on the side panel works on your real Swiggy cart and orders; see the next section.
 6. Swiggy's current quickstart documents local development without prior production approval, and separate production access review for going live. Re-check its latest access and redirect URI requirements before sharing or deploying the app.
 
 No client secret is expected in this guide: Swiggy's published direct developer flow says compatible clients use Dynamic Client Registration. Do not invent credentials or share a token with Codex. When we implement the adapter, we will decide the exact local callback URL and secure token handling first.
+
+## Your first live Swiggy order
+
+Every step below that changes something waits for your own click. A Swiggy order placed here is real and is charged like any other Swiggy order.
+
+1. Empty or note your current Swiggy Instamart cart in the Swiggy app. The cart update replaces the whole cart.
+2. In `backend`, run `alembic upgrade head` (this adds the payment column), start the backend, rebuild the extension (`npm run build`) and reload it in `chrome://extensions`.
+3. Make a small recipe, select Swiggy Instamart, connect, refresh addresses and choose the address.
+4. Search, pick one cheap product, press **Review selected products**. Check the warning about items it would replace.
+5. Press **Update my Swiggy cart**. The panel shows the cart read back from Swiggy with its real bill and total. Open the Swiggy app and check it matches.
+6. Choose **Cash on delivery** if Swiggy offers it; it is the simplest first test. Tick the approval and press **Place order on Swiggy** once.
+7. For UPI, the panel opens Swiggy's own payment page. Pay there, and the panel checks the status by itself.
+8. If the panel says the outcome is unknown, do not press again. Open **Orders** in the Swiggy app first. The app never resends a checkout.
+9. To cancel, use Swiggy customer care in the Swiggy app. This project does not cancel orders.
 
 ## Zepto
 

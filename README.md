@@ -37,7 +37,7 @@ The LLM provider must sit behind an adapter so the application is not coupled to
 
 ## Current status
 
-The local app implements the full dish-to-mock-order journey. Swiggy OAuth and live address/product search are enabled; cart updates, payment and checkout remain simulated. Zepto remains mock-only. Validate current official documentation, permissions and terms before enabling live cart or order operations.
+The local app implements the full dish-to-order journey. With Swiggy Instamart it runs live, on your own account: sign-in, address and product search, cart update, payment choice and checkout, each behind its own approval and through the audited agent harness. Zepto remains mock-only. A Swiggy order placed from the side panel is real: see [your first live Swiggy order](docs/CONNECTOR_SETUP.md#your-first-live-swiggy-order) before trying it.
 
 ## Local setup
 

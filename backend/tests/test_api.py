@@ -259,12 +259,15 @@ def test_cart_and_checkout_require_separate_fresh_approvals(
         async def get_cart(self, cart_version: str, fallback=None):
             return await self.delegate.get_cart(cart_version, fallback)
 
-        async def checkout(self, current_cart: object, approval_id: str, cart_version: str):
-            await self.delegate.checkout(current_cart, approval_id, cart_version)
+        async def get_payment_options(self):
+            return await self.delegate.get_payment_options()
+
+        async def checkout(self, current_cart, approval_id: str, cart_version: str, payment):
+            await self.delegate.checkout(current_cart, approval_id, cart_version, payment)
             raise TimeoutError("simulated lost response")
 
-        async def get_order_by_approval(self, approval_id: str):
-            return await self.delegate.get_order_by_approval(approval_id)
+        async def get_order_by_approval(self, approval_id: str, cart=None):
+            return await self.delegate.get_order_by_approval(approval_id, cart)
 
     monkeypatch.setattr(api, "retailer_adapter", lambda retailer: AmbiguousAdapter(retailer))
 
@@ -400,6 +403,7 @@ def test_harness_refuses_retailer_tools_outside_their_stage() -> None:
         "retailer_get_cart",
         "retailer_checkout",
         "retailer_get_order_status",
+        "retailer_check_payment",
     }
     assert "retailer_add_to_cart" not in registry.allowed_names(
         WorkflowState.PRODUCTS_AWAITING_CONFIRMATION

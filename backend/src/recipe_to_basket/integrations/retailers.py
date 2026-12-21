@@ -4,6 +4,8 @@ from typing import Protocol
 
 from recipe_to_basket.domain.products import (
     OrderResult,
+    PaymentOption,
+    PaymentStatus,
     ProductCandidate,
     Retailer,
     RetailerCart,
@@ -26,11 +28,17 @@ class RetailerAdapter(Protocol):
         self, cart_version: str, fallback: RetailerCart | None = None
     ) -> RetailerCart | None: ...
 
+    async def get_payment_options(self) -> list[PaymentOption]: ...
+
     async def checkout(
-        self, cart: RetailerCart, approval_id: str, cart_version: str
+        self, cart: RetailerCart, approval_id: str, cart_version: str, payment: PaymentOption
     ) -> OrderResult: ...
 
-    async def get_order_by_approval(self, approval_id: str) -> OrderResult | None: ...
+    async def get_order_by_approval(
+        self, approval_id: str, cart: RetailerCart | None = None
+    ) -> OrderResult | None: ...
+
+    async def check_payment(self, order_id: str, payment_ref: dict) -> PaymentStatus: ...
 
 
 class MockRetailerAdapter:
@@ -174,8 +182,22 @@ class MockRetailerAdapter:
             fallback if fallback and fallback.cart_version == cart_version else None
         )
 
+    async def get_payment_options(self) -> list[PaymentOption]:
+        return [
+            PaymentOption(
+                key="cash_on_delivery_mock",
+                label="Cash on delivery (simulated)",
+                method="COD",
+            ),
+            PaymentOption(
+                key="upi_handoff_mock",
+                label="UPI handoff (simulated; no payment request)",
+                method="UPI",
+            ),
+        ]
+
     async def checkout(
-        self, cart: RetailerCart, approval_id: str, cart_version: str
+        self, cart: RetailerCart, approval_id: str, cart_version: str, payment: PaymentOption
     ) -> OrderResult:
         if cart.cart_version != cart_version or not approval_id:
             raise ValueError("Mock checkout approval does not match the cart")
@@ -186,8 +208,19 @@ class MockRetailerAdapter:
         self._orders_by_approval[approval_id] = result
         return result
 
-    async def get_order_by_approval(self, approval_id: str) -> OrderResult | None:
+    async def get_order_by_approval(
+        self, approval_id: str, cart: RetailerCart | None = None
+    ) -> OrderResult | None:
         return self._orders_by_approval.get(approval_id)
+
+    async def check_payment(self, order_id: str, payment_ref: dict) -> PaymentStatus:
+        return PaymentStatus(
+            terminal=True,
+            success=True,
+            failure=False,
+            confirmed=True,
+            order_status="ORDER_CONFIRMED",
+        )
 
 
 _adapters = {retailer: MockRetailerAdapter(retailer) for retailer in Retailer}
