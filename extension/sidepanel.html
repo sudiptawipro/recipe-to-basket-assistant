@@ -46,8 +46,10 @@
 
       <section class="card" id="pantry-card" hidden>
         <div class="step-head"><span class="step-num">3</span><h2>What's in your pantry?</h2></div>
+        <p class="step-hint">Add only ingredients from this recipe that you already have.</p>
         <form id="pantry-form">
-          <label for="pantry-name">Ingredient</label><input id="pantry-name" required placeholder="Coconut milk" />
+          <label for="pantry-name">Recipe ingredient</label>
+          <select id="pantry-name" required><option value="">Choose an ingredient</option></select>
           <div class="inline-fields">
             <div><label for="pantry-quantity">Quantity</label><input id="pantry-quantity" type="number" min="0" step="any" required /></div>
             <div>
@@ -58,18 +60,33 @@
           <button type="submit" class="secondary wide">Add to pantry</button>
         </form>
         <div id="pantry-items"></div>
-        <button id="check-pantry" type="button">Check recipe against pantry</button>
-        <div id="pantry-results"></div>
+        <button id="check-pantry" type="button">Check what I need</button>
+        <button id="check-none" class="secondary wide" type="button">I have none of these</button>
+        <p id="pantry-results" role="status"></p>
       </section>
 
       <section class="card" id="shopping-card" hidden>
         <div class="step-head"><span class="step-num">4</span><h2>Pick your products</h2></div>
-        <p class="mock-label">Mock catalogue. No real cart or order is touched.</p>
+        <p class="mock-label" id="retailer-mode">Swiggy product search uses live catalogue data. No cart is changed here.</p>
+        <div id="pantry-summary" class="pantry-summary" hidden></div>
         <label for="retailer">Retailer for this basket</label>
         <select id="retailer"><option value="swiggy_instamart">Swiggy Instamart</option><option value="zepto">Zepto</option></select>
+        <div id="swiggy-connect-panel">
+          <a class="connect-link" href="http://127.0.0.1:8000/api/v1/retailers/swiggy/connect" target="_blank" rel="noreferrer">Connect your Swiggy account</a>
+          <button id="refresh-swiggy-addresses" class="secondary wide" type="button">Refresh saved addresses</button>
+          <label for="swiggy-address">Delivery address to search near</label>
+          <select id="swiggy-address"><option value="">Connect Swiggy to load your addresses</option></select>
+          <p id="swiggy-status" role="status"></p>
+        </div>
         <button id="search-products" type="button">Find missing ingredients</button>
         <div id="product-results"></div>
+        <div id="product-pager" class="product-pager" hidden>
+          <button id="product-prev" class="secondary" type="button">Back</button>
+          <span id="product-position" aria-live="polite"></span>
+          <button id="product-next" class="secondary" type="button">Next</button>
+        </div>
         <button id="preview-cart" type="button" hidden>Review selected products</button>
+        <p id="live-search-note" class="empty" hidden>Live Swiggy products loaded. Real cart updates and checkout are not enabled yet.</p>
         <div id="cart-preview" hidden></div>
         <button id="approve-cart" type="button" hidden>Approve mock cart update</button>
         <div id="verified-cart" hidden></div>

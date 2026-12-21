@@ -3,7 +3,7 @@ type Recipe = { title: string; servings: number; ingredients: Ingredient[]; inst
 type Session = { session_id: string; state: string; recipe: Recipe };
 type Missing = { name: string; required_quantity: string | null; pantry_quantity_used: string; missing_quantity: string | null; unit: string | null; uncertain: boolean };
 type PantryItem = { id: number; name: string; quantity: string; unit: string | null };
-type Candidate = { retailer: string; retailer_product_id: string; ingredient_name: string; display_name: string; brand: string | null; pack_quantity: string; pack_unit: string; available: boolean; confidence: string; reason: string; unit_price: string };
+type Candidate = { retailer: string; retailer_product_id: string; retailer_variant_id?: string | null; ingredient_name: string; display_name: string; brand: string | null; pack_quantity: string; pack_unit: string; available: boolean; confidence: string; reason: string; unit_price: string; recommended_quantity?: number | null; estimated_total?: string | null };
 type ProductResults = { ingredient_name: string; missing_quantity: string; unit: string; candidates: Candidate[] };
 type Cart = { retailer: string; items: { product: Candidate; quantity: number; line_total: string }[]; payable_amount: string; cart_version: string };
 type Order = { order_id: string; status: string; retailer: string; delivery_status: string };
@@ -13,8 +13,19 @@ const form = document.querySelector<HTMLFormElement>("#start-form")!;
 const statusMessage = document.querySelector<HTMLElement>("#status")!;
 const card = document.querySelector<HTMLElement>("#recipe-card")!;
 let sessionId = "";
+let recipeIngredients: Ingredient[] = [];
 let cartSelections: { retailer_product_id: string; quantity: number }[] = [];
 let currentCart: Cart | null = null;
+let productGroups: ProductResults[] = [];
+let activeProductIndex = 0;
+const selectedProducts = new Map<number, { retailer_product_id: string; quantity: number }>();
+
+function showStep(step: HTMLElement): void {
+  for (const card of Array.from(document.querySelectorAll<HTMLElement>("main > .card"))) {
+    card.hidden = card !== step;
+  }
+  step.scrollTop = 0;
+}
 
 const money = (value: string): string => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(value));
 
@@ -57,7 +68,7 @@ function showRecipe(recipe: Recipe): void {
   (document.querySelector<HTMLInputElement>("#title")!).value = recipe.title;
   (document.querySelector<HTMLTextAreaElement>("#ingredients")!).value = recipe.ingredients.map((item) => item.source_text ?? [item.quantity, item.unit, item.name].filter(Boolean).join(" ")).join("\n");
   (document.querySelector<HTMLTextAreaElement>("#instructions")!).value = recipe.instructions.join("\n");
-  card.hidden = false;
+  showStep(card);
 }
 
 function unitSelect(value: string | null): HTMLSelectElement {
@@ -76,7 +87,9 @@ async function refreshPantry(): Promise<void> {
   const target = document.querySelector<HTMLElement>("#pantry-items")!;
   target.replaceChildren();
   const items = await apiRequest<PantryItem[]>("/api/v1/pantry");
-  for (const item of items) {
+  const recipeNames = new Set(recipeIngredients.map((ingredient) => ingredient.name.trim().toLocaleLowerCase()));
+  const relevantItems = items.filter((item) => recipeNames.has(item.name.trim().toLocaleLowerCase()));
+  for (const item of relevantItems) {
     const row = document.createElement("div"); row.className = "pantry-row";
     const name = document.createElement("input"); name.value = item.name; name.setAttribute("aria-label", "Pantry ingredient");
     const quantity = document.createElement("input"); quantity.type = "number"; quantity.min = "0"; quantity.step = "any"; quantity.value = item.quantity; quantity.setAttribute("aria-label", "Pantry quantity");
@@ -96,10 +109,50 @@ async function refreshPantry(): Promise<void> {
     const actions = document.createElement("div"); actions.className = "actions"; actions.append(save, remove);
     row.append(name, quantity, unit, actions); target.append(row);
   }
-  if (items.length === 0) {
-    const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "Your pantry is empty. Add anything you already have, or check the recipe straight away.";
+  if (relevantItems.length === 0) {
+    const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No matching items saved yet. Add what you have, or choose “I have none of these”.";
     target.append(empty);
   }
+}
+
+function populateRecipeIngredientChoices(ingredients: Ingredient[]): void {
+  recipeIngredients = ingredients;
+  const select = document.querySelector<HTMLSelectElement>("#pantry-name")!;
+  select.replaceChildren();
+  const prompt = document.createElement("option"); prompt.value = ""; prompt.textContent = "Choose an ingredient"; select.append(prompt);
+  for (const [index, ingredient] of ingredients.entries()) {
+    const option = document.createElement("option");
+    option.value = String(index);
+    option.textContent = ingredient.name;
+    select.append(option);
+  }
+  select.value = "";
+}
+
+function showPantrySummary(items: Missing[]): void {
+  const target = document.querySelector<HTMLElement>("#pantry-summary")!;
+  target.replaceChildren();
+  const covered = items.filter((item) => !item.uncertain && Number(item.missing_quantity ?? 0) <= 0).length;
+  const missing = items.filter((item) => !item.uncertain && Number(item.missing_quantity ?? 0) > 0).length;
+  const uncertain = items.filter((item) => item.uncertain).length;
+  const heading = document.createElement("h3");
+  heading.textContent = `${covered} of ${items.length} ingredients covered`;
+  const detail = document.createElement("p"); detail.className = "summary-counts";
+  detail.textContent = `${missing} to buy${uncertain ? ` · ${uncertain} need a quantity check` : ""}`;
+  const details = document.createElement("details"); details.className = "ingredient-breakdown";
+  const summary = document.createElement("summary"); summary.textContent = "See ingredient breakdown";
+  const list = document.createElement("div"); list.className = "ingredient-status-list";
+  for (const item of items) {
+    const row = document.createElement("div"); row.className = "ingredient-status";
+    const isCovered = !item.uncertain && Number(item.missing_quantity ?? 0) <= 0;
+    row.classList.add(item.uncertain ? "needs-review" : isCovered ? "covered" : "to-buy");
+    const name = document.createElement("strong"); name.textContent = item.name;
+    const amount = document.createElement("span");
+    amount.textContent = item.uncertain ? "Check amount" : isCovered ? "In your pantry" : `Need ${item.missing_quantity} ${item.unit ?? ""}`.trim();
+    row.append(name, amount); list.append(row);
+  }
+  details.append(summary, list);
+  target.append(heading, detail, details); target.hidden = false;
 }
 
 form.addEventListener("submit", async (event) => {
@@ -131,18 +184,22 @@ document.querySelector<HTMLButtonElement>("#confirm")!.addEventListener("click",
   };
   const message = document.querySelector<HTMLElement>("#confirmed")!;
   try {
-    await apiRequest(`/api/v1/sessions/${sessionId}/recipe/confirm`, jsonBody({ recipe }));
+    const confirmedSession = await apiRequest<Session>(`/api/v1/sessions/${sessionId}/recipe/confirm`, jsonBody({ recipe }));
+    populateRecipeIngredientChoices(confirmedSession.recipe.ingredients);
     message.textContent = "Recipe confirmed.";
-    document.querySelector<HTMLElement>("#pantry-card")!.hidden = false;
+    showStep(document.querySelector<HTMLElement>("#pantry-card")!);
     await refreshPantry();
   } catch (error) { message.textContent = error instanceof Error ? error.message : "Could not reach the local API."; }
 });
 
 document.querySelector<HTMLFormElement>("#pantry-form")!.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const selected = document.querySelector<HTMLSelectElement>("#pantry-name")!;
+  const ingredient = recipeIngredients[Number(selected.value)];
+  if (!ingredient) return;
   try {
     await apiRequest("/api/v1/pantry", jsonBody({
-      name: (document.querySelector<HTMLInputElement>("#pantry-name")!).value,
+      name: ingredient.name,
       quantity: (document.querySelector<HTMLInputElement>("#pantry-quantity")!).value,
       unit: (document.querySelector<HTMLSelectElement>("#pantry-unit")!).value,
     }));
@@ -151,63 +208,117 @@ document.querySelector<HTMLFormElement>("#pantry-form")!.addEventListener("submi
   } catch (error) { (document.querySelector<HTMLElement>("#pantry-results")!).textContent = error instanceof Error ? error.message : "Could not add pantry item."; }
 });
 
-document.querySelector<HTMLButtonElement>("#check-pantry")!.addEventListener("click", async () => {
-  const pantryTarget = document.querySelector<HTMLElement>("#pantry-results")!;
-  pantryTarget.replaceChildren();
-  try {
-    const missing = await apiRequest<Missing[]>(`/api/v1/sessions/${sessionId}/pantry/check`, { method: "POST" });
-    for (const item of missing) {
-      const line = document.createElement("p");
-      line.textContent = item.uncertain ? `${item.name}: quantity or unit needs review.` : item.missing_quantity === "0" || Number(item.missing_quantity) <= 0 ? `${item.name}: covered by your pantry.` : `${item.name}: need ${item.missing_quantity} ${item.unit ?? "(unit unknown)"}.`;
-      if (item.uncertain) line.className = "warning";
-      pantryTarget.append(line);
-    }
-    document.querySelector<HTMLElement>("#shopping-card")!.hidden = false;
-  } catch (error) { pantryTarget.textContent = error instanceof Error ? error.message : "Pantry check failed."; }
+document.querySelector<HTMLSelectElement>("#pantry-name")!.addEventListener("change", (event) => {
+  const select = event.currentTarget as HTMLSelectElement;
+  if (!select.value) return;
+  const ingredient = recipeIngredients[Number(select.value)];
+  if (!ingredient) return;
+  const unit = document.querySelector<HTMLSelectElement>("#pantry-unit")!;
+  if (ingredient.unit && Array.from(unit.options).some((option) => option.value === ingredient.unit)) unit.value = ingredient.unit;
 });
+
+async function checkPantry(assumeNone: boolean): Promise<void> {
+  const pantryTarget = document.querySelector<HTMLElement>("#pantry-results")!;
+  pantryTarget.textContent = "Checking recipe ingredients…";
+  try {
+    const missing = await apiRequest<Missing[]>(`/api/v1/sessions/${sessionId}/pantry/check`, jsonBody({ assume_none: assumeNone }));
+    showPantrySummary(missing);
+    showStep(document.querySelector<HTMLElement>("#shopping-card")!);
+  } catch (error) { pantryTarget.textContent = error instanceof Error ? error.message : "Pantry check failed."; }
+}
+
+document.querySelector<HTMLButtonElement>("#check-pantry")!.addEventListener("click", () => checkPantry(false));
+document.querySelector<HTMLButtonElement>("#check-none")!.addEventListener("click", () => checkPantry(true));
 
 document.querySelector<HTMLButtonElement>("#search-products")!.addEventListener("click", async () => {
   const resultTarget = document.querySelector<HTMLElement>("#product-results")!;
   resultTarget.replaceChildren();
+  selectedProducts.clear();
+  productGroups = [];
+  activeProductIndex = 0;
   document.querySelector<HTMLElement>("#cart-preview")!.hidden = true;
   document.querySelector<HTMLButtonElement>("#approve-cart")!.hidden = true;
+  document.querySelector<HTMLElement>("#live-search-note")!.hidden = true;
   try {
     const retailer = (document.querySelector<HTMLSelectElement>("#retailer")!).value;
     await apiRequest(`/api/v1/sessions/${sessionId}/retailer`, jsonBody({ retailer }));
-    const results = await apiRequest<ProductResults[]>(`/api/v1/sessions/${sessionId}/products/search`, { method: "POST" });
-    for (const [index, item] of results.entries()) {
-      const group = document.createElement("fieldset");
-      const legend = document.createElement("legend"); legend.textContent = `${item.ingredient_name} — need ${item.missing_quantity} ${item.unit}`; group.append(legend);
-      if (item.candidates.length === 0) {
-        const unavailable = document.createElement("p"); unavailable.textContent = "No mock catalogue candidates found. This ingredient will stay unresolved."; unavailable.className = "warning"; group.append(unavailable);
-      }
-      for (const [choice, candidate] of item.candidates.entries()) {
-        const label = document.createElement("label"); label.className = "candidate";
-        const radio = document.createElement("input"); radio.type = "radio"; radio.name = `ingredient-${index}`; radio.value = candidate.retailer_product_id;
-        const text = document.createTextNode(`${candidate.brand ? `${candidate.brand} ` : ""}${candidate.display_name} — ${candidate.pack_quantity} ${candidate.pack_unit} — ${money(candidate.unit_price)}`);
-        const detail = document.createElement("small"); detail.textContent = `${candidate.reason} · match confidence ${candidate.confidence}`;
-        const quantityLabel = document.createElement("small"); quantityLabel.textContent = "Number of packs";
-        const quantity = document.createElement("input"); quantity.type = "number"; quantity.min = "1"; quantity.max = "50"; quantity.value = "1"; quantity.dataset.quantityFor = candidate.retailer_product_id;
-        label.append(radio, text, detail, quantityLabel, quantity); group.append(label);
-        if (choice === 0) radio.focus();
-      }
-      resultTarget.append(group);
-    }
-    (document.querySelector<HTMLButtonElement>("#preview-cart")!).hidden = false;
+    const address_id = retailer === "swiggy_instamart" ? (document.querySelector<HTMLSelectElement>("#swiggy-address")!).value : null;
+    productGroups = await apiRequest<ProductResults[]>(`/api/v1/sessions/${sessionId}/products/search`, jsonBody({ address_id }));
+    renderProductGroup();
   } catch (error) {
     const message = document.createElement("p"); message.className = "warning"; message.textContent = error instanceof Error ? error.message : "Product search failed."; resultTarget.append(message);
   }
 });
 
-function selectionsFromReview(): { retailer_product_id: string; quantity: number }[] {
-  const result: { retailer_product_id: string; quantity: number }[] = [];
-  for (const group of Array.from(document.querySelectorAll<HTMLElement>("#product-results fieldset"))) {
-    const chosen = group.querySelector<HTMLInputElement>('input[type="radio"]:checked');
-    if (!chosen) continue;
-    const quantity = group.querySelector<HTMLInputElement>(`input[data-quantity-for="${CSS.escape(chosen.value)}"]`);
-    result.push({ retailer_product_id: chosen.value, quantity: Number(quantity?.value ?? "1") });
+function renderProductGroup(): void {
+  const target = document.querySelector<HTMLElement>("#product-results")!;
+  target.replaceChildren();
+  const pager = document.querySelector<HTMLElement>("#product-pager")!;
+  const preview = document.querySelector<HTMLButtonElement>("#preview-cart")!;
+  if (productGroups.length === 0) {
+    const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "Nothing is missing from the pantry."; target.append(empty);
+    pager.hidden = true; preview.hidden = true; return;
   }
-  return result;
+  const item = productGroups[activeProductIndex];
+  const liveSwiggy = (document.querySelector<HTMLSelectElement>("#retailer")!).value === "swiggy_instamart";
+  const group = document.createElement("fieldset");
+  const legend = document.createElement("legend"); legend.textContent = `${item.ingredient_name} · need ${item.missing_quantity} ${item.unit}`; group.append(legend);
+  if (item.candidates.length === 0) {
+    const unavailable = document.createElement("p"); unavailable.textContent = "No mock catalogue candidates found for this ingredient."; unavailable.className = "warning"; group.append(unavailable);
+  }
+  for (const candidate of item.candidates) {
+    const label = document.createElement("label"); label.className = "candidate";
+    const radio = document.createElement("input"); radio.type = "radio"; radio.name = `ingredient-${activeProductIndex}`; radio.value = candidate.retailer_product_id;
+    const saved = selectedProducts.get(activeProductIndex);
+    radio.checked = saved?.retailer_product_id === candidate.retailer_product_id;
+    const text = document.createTextNode(`${candidate.brand ? `${candidate.brand} ` : ""}${candidate.display_name} — ${candidate.pack_quantity} ${candidate.pack_unit} — ${money(candidate.unit_price)}`);
+    const detail = document.createElement("small"); detail.textContent = `${candidate.reason} · match confidence ${candidate.confidence}`;
+    const quantityLabel = document.createElement("small"); quantityLabel.textContent = "Number of packs";
+    const quantity = document.createElement("input"); quantity.type = "number"; quantity.min = "1"; quantity.max = "50"; quantity.value = saved?.retailer_product_id === candidate.retailer_product_id ? String(saved.quantity) : String(candidate.recommended_quantity ?? 1);
+    if (candidate.estimated_total) detail.textContent += ` · suggested ${candidate.recommended_quantity} pack${candidate.recommended_quantity === 1 ? "" : "s"}, about ${money(candidate.estimated_total)} total`;
+    radio.addEventListener("change", () => { selectedProducts.set(activeProductIndex, { retailer_product_id: candidate.retailer_product_id, quantity: Number(quantity.value) }); });
+    quantity.addEventListener("input", () => { if (radio.checked) selectedProducts.set(activeProductIndex, { retailer_product_id: candidate.retailer_product_id, quantity: Number(quantity.value) }); });
+    label.append(radio, text, detail, quantityLabel, quantity); group.append(label);
+  }
+  target.append(group);
+  pager.hidden = false;
+  document.querySelector<HTMLElement>("#product-position")!.textContent = `Ingredient ${activeProductIndex + 1} of ${productGroups.length}`;
+  document.querySelector<HTMLButtonElement>("#product-prev")!.disabled = activeProductIndex === 0;
+  document.querySelector<HTMLButtonElement>("#product-next")!.hidden = activeProductIndex === productGroups.length - 1;
+  preview.hidden = liveSwiggy || activeProductIndex !== productGroups.length - 1;
+  document.querySelector<HTMLElement>("#live-search-note")!.hidden = !liveSwiggy || activeProductIndex !== productGroups.length - 1;
+}
+
+document.querySelector<HTMLButtonElement>("#product-prev")!.addEventListener("click", () => { activeProductIndex--; renderProductGroup(); });
+document.querySelector<HTMLButtonElement>("#product-next")!.addEventListener("click", () => { activeProductIndex++; renderProductGroup(); });
+
+async function refreshSwiggyAddresses(): Promise<void> {
+  const status = document.querySelector<HTMLElement>("#swiggy-status")!;
+  const addressSelect = document.querySelector<HTMLSelectElement>("#swiggy-address")!;
+  status.textContent = "Checking Swiggy connection…";
+  try {
+    const connection = await apiRequest<{ connected: boolean }>("/api/v1/retailers/swiggy/status");
+    if (!connection.connected) { status.textContent = "Connect your Swiggy account in the new tab first."; return; }
+    const addresses = await apiRequest<{ id: string; label: string }[]>("/api/v1/retailers/swiggy/addresses");
+    addressSelect.replaceChildren();
+    for (const address of addresses) {
+      const option = document.createElement("option"); option.value = address.id; option.textContent = address.label; addressSelect.append(option);
+    }
+    status.textContent = addresses.length ? `${addresses.length} saved address${addresses.length === 1 ? "" : "es"} loaded from Swiggy.` : "No saved Swiggy addresses found.";
+  } catch (error) { status.textContent = error instanceof Error ? error.message : "Could not load Swiggy addresses."; }
+}
+
+document.querySelector<HTMLButtonElement>("#refresh-swiggy-addresses")!.addEventListener("click", refreshSwiggyAddresses);
+document.querySelector<HTMLSelectElement>("#retailer")!.addEventListener("change", (event) => {
+  const swiggy = (event.currentTarget as HTMLSelectElement).value === "swiggy_instamart";
+  document.querySelector<HTMLElement>("#swiggy-connect-panel")!.hidden = !swiggy;
+  document.querySelector<HTMLElement>("#retailer-mode")!.textContent = swiggy
+    ? "Swiggy product search uses live catalogue data. No cart is changed here."
+    : "Zepto catalogue, cart and order remain mock-only.";
+});
+
+function selectionsFromReview(): { retailer_product_id: string; quantity: number }[] {
+  return Array.from(selectedProducts.values());
 }
 
 document.querySelector<HTMLButtonElement>("#preview-cart")!.addEventListener("click", async () => {

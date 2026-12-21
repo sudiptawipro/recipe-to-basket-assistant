@@ -1,0 +1,221 @@
+"""Narrow Swiggy Instamart MCP client for local, read-only discovery.
+
+OAuth tokens stay in process memory and never enter the database, extension, or logs.
+This client intentionally exposes only address listing and product search in this slice.
+"""
+
+import base64
+import hashlib
+import secrets
+import time
+from dataclasses import dataclass
+from urllib.parse import urlencode
+
+import httpx
+
+BASE_URL = "https://mcp.swiggy.com"
+SERVER_URL = f"{BASE_URL}/im"
+CALLBACK_URL = "http://localhost:8000/api/v1/retailers/swiggy/callback"
+
+
+class SwiggyError(RuntimeError):
+    """Safe, user-displayable failure from the official Swiggy MCP service."""
+
+
+@dataclass
+class OAuthAttempt:
+    state: str
+    verifier: str
+    client_id: str
+
+
+@dataclass
+class OAuthTokens:
+    access_token: str
+    refresh_token: str
+    expires_at: float
+
+
+class SwiggyMCP:
+    def __init__(self) -> None:
+        self._attempt: OAuthAttempt | None = None
+        self._tokens: OAuthTokens | None = None
+
+    @property
+    def connected(self) -> bool:
+        return self._tokens is not None
+
+    async def begin_authorization(self) -> str:
+        verifier = secrets.token_urlsafe(48)
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+            .decode()
+            .rstrip("=")
+        )
+        state = secrets.token_urlsafe(32)
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                f"{BASE_URL}/auth/register",
+                json={
+                    "client_name": "Recipe-to-Basket Assistant (local)",
+                    "redirect_uris": [CALLBACK_URL],
+                    "grant_types": ["authorization_code", "refresh_token"],
+                    "response_types": ["code"],
+                    "token_endpoint_auth_method": "none",
+                },
+            )
+            response.raise_for_status()
+            client_id = response.json().get("client_id")
+        if not isinstance(client_id, str) or not client_id:
+            raise SwiggyError("Swiggy did not return an OAuth client ID")
+        self._attempt = OAuthAttempt(state=state, verifier=verifier, client_id=client_id)
+        query = urlencode(
+            {
+                "response_type": "code",
+                "client_id": client_id,
+                "redirect_uri": CALLBACK_URL,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "state": state,
+                "scope": "mcp:tools",
+            }
+        )
+        return f"{BASE_URL}/auth/authorize?{query}"
+
+    async def finish_authorization(self, code: str, state: str) -> None:
+        attempt = self._attempt
+        if attempt is None or not secrets.compare_digest(state, attempt.state):
+            self._attempt = None
+            raise SwiggyError("Swiggy sign-in could not be verified. Start connect again.")
+        self._attempt = None
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                f"{BASE_URL}/auth/token",
+                json={
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "code_verifier": attempt.verifier,
+                    "redirect_uri": CALLBACK_URL,
+                    "client_id": attempt.client_id,
+                },
+            )
+            response.raise_for_status()
+            token = response.json()
+        self._tokens = OAuthTokens(
+            access_token=token["access_token"],
+            refresh_token=token["refresh_token"],
+            expires_at=time.time() + int(token.get("expires_in", 432000)),
+        )
+
+    async def _access_token(self) -> str:
+        tokens = self._tokens
+        if tokens is None:
+            raise SwiggyError("Connect your Swiggy account first")
+        if tokens.expires_at - time.time() < 60:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.post(
+                    f"{BASE_URL}/auth/token",
+                    json={"grant_type": "refresh_token", "refresh_token": tokens.refresh_token},
+                )
+                if response.is_error:
+                    self._tokens = None
+                    raise SwiggyError("Swiggy sign-in expired. Connect your account again.")
+                token = response.json()
+            self._tokens = OAuthTokens(
+                access_token=token["access_token"],
+                refresh_token=token["refresh_token"],
+                expires_at=time.time() + int(token.get("expires_in", 432000)),
+            )
+        return self._tokens.access_token
+
+    @staticmethod
+    def _read_rpc_response(response: httpx.Response) -> dict:
+        if response.is_error:
+            raise SwiggyError(f"Swiggy MCP request failed (HTTP {response.status_code})")
+        if "text/event-stream" in response.headers.get("content-type", ""):
+            events = [
+                line[6:].strip() for line in response.text.splitlines() if line.startswith("data: ")
+            ]
+            for event in reversed(events):
+                try:
+                    return httpx.Response(200, text=event).json()
+                except ValueError:
+                    continue
+            raise SwiggyError("Swiggy returned an unreadable MCP response")
+        try:
+            return response.json()
+        except ValueError as error:
+            raise SwiggyError("Swiggy returned an unreadable MCP response") from error
+
+    async def call_tool(self, name: str, arguments: dict) -> dict:
+        token = await self._access_token()
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            init = await client.post(
+                SERVER_URL,
+                headers=headers,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {},
+                        "clientInfo": {"name": "recipe-to-basket", "version": "0.1.0"},
+                    },
+                },
+            )
+            init_result = self._read_rpc_response(init)
+            if "error" in init_result:
+                raise SwiggyError("Swiggy MCP session could not be initialized")
+            session_id = init.headers.get("mcp-session-id")
+            protocol_version = init_result.get("result", {}).get("protocolVersion")
+            if session_id:
+                headers["Mcp-Session-Id"] = session_id
+            if protocol_version:
+                headers["MCP-Protocol-Version"] = protocol_version
+            notice = await client.post(
+                SERVER_URL,
+                headers=headers,
+                json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+            )
+            if notice.is_error:
+                raise SwiggyError("Swiggy MCP session could not be initialized")
+            result = await client.post(
+                SERVER_URL,
+                headers=headers,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": name, "arguments": arguments},
+                },
+            )
+            envelope = self._read_rpc_response(result)
+        if "error" in envelope:
+            raise SwiggyError("Swiggy could not complete the requested read-only search")
+        payload = envelope.get("result") or {}
+        if payload.get("isError"):
+            raise SwiggyError("Swiggy could not complete the requested read-only search")
+        structured = payload.get("structuredContent")
+        if isinstance(structured, dict):
+            if structured.get("success") is False:
+                raise SwiggyError("Swiggy reported that the read-only search failed")
+            return structured.get("data", structured)
+        for block in payload.get("content", []):
+            if block.get("type") == "text":
+                try:
+                    data = httpx.Response(200, text=block["text"]).json()
+                    if data.get("success") is False:
+                        raise SwiggyError("Swiggy reported that the read-only search failed")
+                    return data.get("data", data)
+                except ValueError:
+                    continue
+        raise SwiggyError("Swiggy returned no structured results")
+
+
+swiggy_mcp = SwiggyMCP()

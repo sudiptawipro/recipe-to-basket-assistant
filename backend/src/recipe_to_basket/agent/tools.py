@@ -157,6 +157,7 @@ class IngredientList(BaseModel):
 class MissingInput(BaseModel):
     ingredients: list[Ingredient]
     pantry: list[PantryItem]
+    assume_none: bool = False
 
 
 class MissingOutput(BaseModel):
@@ -330,7 +331,11 @@ def build_registry(adapter: RetailerAdapter | None = None) -> ToolRegistry:
             MissingInput,
             MissingOutput,
             PANTRY_STATES | DISCOVERY_STATES,
-            lambda args: {"items": calculate_missing(args.ingredients, args.pantry)},
+            lambda args: {
+                "items": calculate_missing(
+                    args.ingredients, [] if args.assume_none else args.pantry
+                )
+            },
         )
     )
     if adapter is not None:

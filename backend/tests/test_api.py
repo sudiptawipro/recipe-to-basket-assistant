@@ -141,16 +141,43 @@ def test_mock_product_search_uses_one_selected_retailer(client: TestClient) -> N
         )
         db.commit()
     assert client.post("/api/v1/sessions/products-1/pantry/check").status_code == 200
-    selected = client.post(
-        "/api/v1/sessions/products-1/retailer", json={"retailer": "swiggy_instamart"}
-    )
+    selected = client.post("/api/v1/sessions/products-1/retailer", json={"retailer": "zepto"})
     assert selected.json()["state"] == "RETAILER_SELECTED"
     results = client.post("/api/v1/sessions/products-1/products/search", json={})
     assert results.status_code == 200
     assert len(results.json()[0]["candidates"]) == 2
     assert results.json()[0]["candidates"][0]["pack_unit"] == "ml"
-    changed = client.post("/api/v1/sessions/products-1/retailer", json={"retailer": "zepto"})
+    changed = client.post(
+        "/api/v1/sessions/products-1/retailer", json={"retailer": "swiggy_instamart"}
+    )
     assert changed.status_code == 409
+
+
+def test_swiggy_catalogue_requires_account_connection(client: TestClient) -> None:
+    from recipe_to_basket.persistence.models import ShoppingSessionRow
+
+    recipe = Recipe(
+        title="Curry",
+        servings=2,
+        ingredients=[Ingredient(name="coconut milk", quantity=Decimal(400), unit="ml")],
+        instructions=["Cook"],
+    )
+    with next(app.dependency_overrides[get_db]()) as db:
+        db.add(
+            ShoppingSessionRow(
+                id="swiggy-search-1",
+                state="INGREDIENTS_CONFIRMED",
+                recipe=recipe.model_dump(mode="json"),
+            )
+        )
+        db.commit()
+    client.post("/api/v1/sessions/swiggy-search-1/pantry/check")
+    client.post("/api/v1/sessions/swiggy-search-1/retailer", json={"retailer": "swiggy_instamart"})
+    response = client.post(
+        "/api/v1/sessions/swiggy-search-1/products/search", json={"address_id": "address-test"}
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Connect your Swiggy account before searching"
 
 
 def test_tool_audit_sink_persists_only_safe_metadata(client: TestClient) -> None:
@@ -190,7 +217,7 @@ def test_cart_and_checkout_require_separate_fresh_approvals(
         )
         db.commit()
     client.post("/api/v1/sessions/approval-1/pantry/check")
-    client.post("/api/v1/sessions/approval-1/retailer", json={"retailer": "swiggy_instamart"})
+    client.post("/api/v1/sessions/approval-1/retailer", json={"retailer": "zepto"})
     candidates = client.post("/api/v1/sessions/approval-1/products/search").json()[0]["candidates"]
     product_id = candidates[0]["retailer_product_id"]
     selections = [{"retailer_product_id": product_id, "quantity": 2}]
@@ -198,7 +225,7 @@ def test_cart_and_checkout_require_separate_fresh_approvals(
         "/api/v1/sessions/approval-1/cart/preview", json={"selections": selections}
     )
     assert preview.status_code == 200
-    assert preview.json()["payable_amount"] == "164.00"
+    assert Decimal(preview.json()["payable_amount"]) == Decimal(candidates[0]["unit_price"]) * 2
     assert (
         client.get("/api/v1/sessions/approval-1").json()["state"]
         == "PRODUCTS_AWAITING_CONFIRMATION"
@@ -209,9 +236,7 @@ def test_cart_and_checkout_require_separate_fresh_approvals(
     from recipe_to_basket.integrations.retailers import retailer_adapter
 
     assert (
-        asyncio.run(
-            retailer_adapter(Retailer.SWIGGY_INSTAMART).get_cart(preview.json()["cart_version"])
-        )
+        asyncio.run(retailer_adapter(Retailer.ZEPTO).get_cart(preview.json()["cart_version"]))
         is None
     )
 
@@ -316,7 +341,12 @@ def test_recipe_url_session_with_bare_counts_is_searchable(
     assert confirmed.json()["recipe"]["ingredients"][0]["unit"] == "piece"
     missing = client.post(f"/api/v1/sessions/{session_id}/pantry/check").json()
     assert [item["uncertain"] for item in missing] == [False, False]
-    client.post(f"/api/v1/sessions/{session_id}/retailer", json={"retailer": "swiggy_instamart"})
+    none_available = client.post(
+        f"/api/v1/sessions/{session_id}/pantry/check", json={"assume_none": True}
+    )
+    assert none_available.status_code == 200
+    assert all(item["pantry_quantity_used"] == "0" for item in none_available.json())
+    client.post(f"/api/v1/sessions/{session_id}/retailer", json={"retailer": "zepto"})
     results = client.post(f"/api/v1/sessions/{session_id}/products/search").json()
     assert {item["ingredient_name"] for item in results} == {"tomato", "olive oil"}
 
@@ -338,7 +368,7 @@ def test_api_steps_run_through_the_audited_harness(client: TestClient) -> None:
         )
         db.commit()
     client.post("/api/v1/sessions/audit-1/pantry/check")
-    client.post("/api/v1/sessions/audit-1/retailer", json={"retailer": "swiggy_instamart"})
+    client.post("/api/v1/sessions/audit-1/retailer", json={"retailer": "zepto"})
     client.post("/api/v1/sessions/audit-1/products/search")
     with next(app.dependency_overrides[get_db]()) as db:
         names = [

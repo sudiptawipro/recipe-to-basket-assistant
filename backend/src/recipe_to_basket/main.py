@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import logging
+import re
 import secrets
 from decimal import Decimal
 from typing import Literal
@@ -8,7 +9,7 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -31,10 +32,12 @@ from recipe_to_basket.domain.products import (
     Retailer,
     RetailerCart,
     RetailerCartItem,
+    rank_product_candidates,
 )
 from recipe_to_basket.domain.recipes import CreateSessionRequest, Recipe, RecipeSession
 from recipe_to_basket.integrations.llm import recipe_provider
 from recipe_to_basket.integrations.retailers import retailer_adapter
+from recipe_to_basket.integrations.swiggy_mcp import SwiggyError, swiggy_mcp
 from recipe_to_basket.persistence.audit import make_tool_audit_sink
 from recipe_to_basket.persistence.database import get_db
 from recipe_to_basket.persistence.models import PantryItemRow, ProductMatchRow, ShoppingSessionRow
@@ -51,6 +54,60 @@ app.add_middleware(
 LOCAL_USER_ID = "local-user"
 _APPROVAL_HASH_KEY = secrets.token_bytes(32)
 MAX_TOOL_CALLS_PER_REQUEST = 8
+
+
+class SwiggyAddress(BaseModel):
+    id: str
+    label: str
+
+
+@app.get("/api/v1/retailers/swiggy/connect", tags=["retailers"])
+async def swiggy_connect() -> RedirectResponse:
+    try:
+        return RedirectResponse(await swiggy_mcp.begin_authorization(), status_code=303)
+    except Exception as error:
+        logger.warning("Swiggy authorization could not start (%s)", type(error).__name__)
+        raise HTTPException(status_code=502, detail="Could not start Swiggy sign-in") from error
+
+
+@app.get("/api/v1/retailers/swiggy/callback", response_class=HTMLResponse, tags=["retailers"])
+async def swiggy_callback(
+    code: str | None = None, state: str | None = None, error: str | None = None
+) -> str:
+    if error:
+        return (
+            "<h2>Swiggy sign-in was not completed.</h2><p>Close this tab and try Connect again.</p>"
+        )
+    if not code or not state:
+        raise HTTPException(status_code=400, detail="Swiggy callback is missing authorization data")
+    try:
+        await swiggy_mcp.finish_authorization(code, state)
+    except Exception as exception:
+        logger.warning("Swiggy authorization failed (%s)", type(exception).__name__)
+        raise HTTPException(
+            status_code=400, detail="Swiggy sign-in failed; start Connect again"
+        ) from exception
+    return "<h2>Swiggy connected</h2><p>Return to Recipe to Basket and refresh saved addresses. You can close this tab.</p>"
+
+
+@app.get("/api/v1/retailers/swiggy/status", tags=["retailers"])
+async def swiggy_status() -> dict[str, bool]:
+    return {"connected": swiggy_mcp.connected}
+
+
+@app.get(
+    "/api/v1/retailers/swiggy/addresses", response_model=list[SwiggyAddress], tags=["retailers"]
+)
+async def swiggy_addresses() -> list[SwiggyAddress]:
+    try:
+        result = await swiggy_mcp.call_tool("get_addresses", {"page": 1, "pageSize": 10})
+        return [
+            SwiggyAddress(id=item["id"], label=item.get("addressLine", "Saved Swiggy address"))
+            for item in result.get("addresses", [])
+            if isinstance(item.get("id"), str)
+        ]
+    except SwiggyError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @app.exception_handler(ToolDeniedError)
@@ -89,13 +146,14 @@ def _pantry(db: Session) -> list[PantryItem]:
 
 
 async def _missing_via_harness(
-    harness: Harness, session: ShoppingSessionRow, db: Session
+    harness: Harness, session: ShoppingSessionRow, db: Session, assume_none: bool = False
 ) -> list[MissingIngredient]:
     result = await harness.call(
         "calculate_missing_ingredients",
         {
             "ingredients": Recipe.model_validate(session.recipe).ingredients,
             "pantry": _pantry(db),
+            "assume_none": assume_none,
         },
         WorkflowState(session.state),
     )
@@ -283,8 +341,16 @@ def missing_ingredients(session_id: str, db: Session = Depends(get_db)) -> list[
     ]
 
 
+class PantryCheckRequest(BaseModel):
+    assume_none: bool = False
+
+
 @app.post("/api/v1/sessions/{session_id}/pantry/check", tags=["pantry"])
-async def check_pantry(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
+async def check_pantry(
+    session_id: str,
+    request: PantryCheckRequest = PantryCheckRequest(),
+    db: Session = Depends(get_db),
+) -> list[dict]:
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -296,7 +362,9 @@ async def check_pantry(session_id: str, db: Session = Depends(get_db)) -> list[d
         raise HTTPException(
             status_code=409, detail="Pantry check is not available in the current state"
         )
-    missing = await _missing_via_harness(_harness(db, session), session, db)
+    missing = await _missing_via_harness(
+        _harness(db, session), session, db, assume_none=request.assume_none
+    )
     db.commit()
     return [item.model_dump(mode="json") for item in missing]
 
@@ -329,13 +397,19 @@ def select_retailer(
     return {"retailer": session.selected_retailer, "state": session.state}
 
 
+class ProductSearchRequest(BaseModel):
+    address_id: str | None = Field(default=None, min_length=1, max_length=160)
+
+
 @app.post(
     "/api/v1/sessions/{session_id}/products/search",
     response_model=list[IngredientProductResults],
     tags=["products"],
 )
 async def search_products(
-    session_id: str, db: Session = Depends(get_db)
+    session_id: str,
+    request: ProductSearchRequest = ProductSearchRequest(),
+    db: Session = Depends(get_db),
 ) -> list[IngredientProductResults]:
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
@@ -358,10 +432,96 @@ async def search_products(
         and item.missing_quantity > 0
         and item.unit
     ]
-    found = await harness.call(
-        "retailer_search_products", {"items": searchable}, WorkflowState(session.state)
-    )
-    results: list[IngredientProductResults] = found.results
+    if session.selected_retailer == Retailer.SWIGGY_INSTAMART.value:
+        if not swiggy_mcp.connected:
+            raise HTTPException(
+                status_code=409, detail="Connect your Swiggy account before searching"
+            )
+        if not request.address_id:
+            raise HTTPException(
+                status_code=422, detail="Choose a saved Swiggy address before searching"
+            )
+        if len(searchable) > 20:
+            raise HTTPException(
+                status_code=422, detail="Search is limited to 20 missing ingredients at a time"
+            )
+        results = []
+        try:
+            for item in searchable:
+                raw = await swiggy_mcp.call_tool(
+                    "search_products",
+                    {"query": item["ingredient_name"], "addressId": request.address_id},
+                )
+                candidates = []
+                for product in raw.get("products", []):
+                    for variation in product.get("variations", []):
+                        sku_id, spin_id = variation.get("skuId"), variation.get("spinId")
+                        if not isinstance(sku_id, str) or not isinstance(spin_id, str):
+                            continue
+                        quantity_description = str(variation.get("quantityDescription", "1 piece"))
+                        amount_match = re.search(
+                            r"([0-9]+(?:\.[0-9]+)?)\s*([a-zA-Z]+)", quantity_description
+                        )
+                        pack_quantity = (
+                            Decimal(amount_match.group(1)) if amount_match else Decimal(1)
+                        )
+                        pack_unit = amount_match.group(2).casefold() if amount_match else "piece"
+                        price = variation.get("price", {})
+                        candidates.append(
+                            ProductCandidate(
+                                retailer=Retailer.SWIGGY_INSTAMART,
+                                retailer_product_id=sku_id,
+                                retailer_variant_id=spin_id,
+                                ingredient_name=item["ingredient_name"],
+                                display_name=str(
+                                    variation.get("displayName")
+                                    or product.get("displayName")
+                                    or item["ingredient_name"]
+                                ),
+                                brand=variation.get("brandName") or product.get("brand"),
+                                pack_quantity=max(pack_quantity, Decimal("0.001")),
+                                pack_unit=pack_unit,
+                                available=bool(
+                                    variation.get(
+                                        "isInStockAndAvailable", product.get("isAvail", False)
+                                    )
+                                ),
+                                confidence=Decimal("0.95"),
+                                reason="Live Swiggy Instamart result",
+                                unit_price=Decimal(
+                                    str(price.get("offerPrice", price.get("mrp", 0)))
+                                ),
+                            )
+                        )
+                results.append(
+                    IngredientProductResults(
+                        ingredient_name=item["ingredient_name"],
+                        missing_quantity=item["missing_quantity"],
+                        unit=item["unit"],
+                        candidates=rank_product_candidates(
+                            candidates,
+                            item["ingredient_name"],
+                            item["missing_quantity"],
+                            item["unit"],
+                        ),
+                    )
+                )
+        except SwiggyError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+    else:
+        found = await harness.call(
+            "retailer_search_products", {"items": searchable}, WorkflowState(session.state)
+        )
+        results = [
+            item.model_copy(
+                update={
+                    "candidates": rank_product_candidates(
+                        item.candidates, item.ingredient_name, item.missing_quantity, item.unit
+                    )
+                }
+            )
+            for item in found.results
+        ]
     for item in results:
         for candidate in item.candidates:
             db.add(
@@ -455,6 +615,14 @@ async def _build_cart(
     )
 
 
+def _require_mock_cart_only(session: ShoppingSessionRow) -> None:
+    if session.selected_retailer == Retailer.SWIGGY_INSTAMART.value:
+        raise HTTPException(
+            status_code=409,
+            detail="Live Swiggy cart updates are not enabled yet. No retailer cart was changed.",
+        )
+
+
 async def _read_cart(
     harness: Harness,
     session: ShoppingSessionRow,
@@ -485,6 +653,7 @@ async def preview_cart(
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
+    _require_mock_cart_only(session)
     if session.state != WorkflowState.PRODUCTS_AWAITING_CONFIRMATION.value:
         raise HTTPException(status_code=409, detail="Product choices are not ready for cart review")
     cart = await _build_cart(session, request.selections, db, _harness(db, session))
@@ -499,6 +668,7 @@ async def approve_cart(
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
+    _require_mock_cart_only(session)
     harness = _harness(db, session)
     if session.state == WorkflowState.PRODUCTS_CONFIRMED.value:
         if not session.selected_retailer or not session.cart_version:
@@ -551,6 +721,7 @@ async def get_cart(session_id: str, db: Session = Depends(get_db)) -> RetailerCa
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
+    _require_mock_cart_only(session)
     if not session.selected_retailer or not session.cart_version:
         raise HTTPException(status_code=409, detail="No cart is ready for verification")
     stored_cart = (
@@ -591,6 +762,7 @@ async def approve_order(
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
+    _require_mock_cart_only(session)
     if not session.selected_retailer or not session.cart_version or not session.cart_snapshot:
         raise HTTPException(status_code=409, detail="No verified cart is available")
     harness = _harness(db, session)

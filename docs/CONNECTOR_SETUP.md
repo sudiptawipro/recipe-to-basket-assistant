@@ -1,10 +1,10 @@
 # Retailer connector setup guide
 
-This guide is for learning the official MCP onboarding paths. The current complete local journey uses mock adapters; it does not connect to Swiggy or Zepto and cannot change a real cart or place an order. We will add live adapters only after their OAuth paths and permissions are verified.
+This guide is for learning the official MCP onboarding paths. Swiggy Instamart now supports official sign-in and live read-only product search. Its cart and checkout are still disabled. Zepto remains mock-only.
 
 ## What we have built
 
-The backend has one internal retailer interface and two fixture-backed implementations. A shopping session selects one retailer, searches that retailer's mock catalogue, previews and confirms exact pack choices, verifies a mock cart, then exercises separate mock order approval and status. Product records contain a retailer product ID, brand, pack size, availability, confidence and a match reason. The Chrome extension never holds retailer credentials.
+The backend has one internal retailer interface and fixture-backed mock implementations. The Swiggy Instamart adapter now uses the official MCP endpoint for OAuth and live catalogue search. Its tokens stay in backend process memory, and live cart/order calls are blocked. Zepto still uses mock catalogue/cart/order. Product records contain retailer SKU/variation identifiers, brand, pack size and availability. The Chrome extension never holds retailer credentials.
 
 Start the local API and extension using the README. Before retailer work, verify the recipe and pantry steps with the mock endpoints. No retailer OTP or payment information belongs in this project.
 
@@ -15,11 +15,11 @@ Swiggy's official developer quickstart currently describes a self-serve local st
 Learning sequence:
 
 1. Read the current quickstart and its production access checklist.
-2. Use the official staging path with a compatible MCP client. The documented Instamart server is `https://mcp.swiggy.com/im`.
-3. Complete the OAuth consent in Swiggy's browser page. Enter any phone verification there; our app must never ask you to send us an OTP.
-4. Start with the read-only `search_products` tool. It returns product variants and their SKU-level identifiers; the docs say to search first and ask the user which variant they want.
-5. Do not try cart or checkout calls from a learning session. Swiggy documents `update_cart`, `get_cart`, and `checkout` separately; we'll first implement and test approval gates using mocks.
-6. Once the local integration is ready, apply for production access using Swiggy's form. Its current checklist asks for integration and organization details, exact redirect URIs, requested server scopes, expected use/volume and a demo.
+2. Start the backend and select Swiggy Instamart in the extension. Click **Connect your Swiggy account**. The backend registers a public OAuth client dynamically and redirects to Swiggy.
+3. Complete the OAuth consent in Swiggy's browser page. Enter any phone verification there; our app must never ask you to send us an OTP. The callback is `http://localhost:8000/api/v1/retailers/swiggy/callback`.
+4. Return to the extension and click **Refresh saved addresses**. Choose the address for the search, then search missing ingredients. The app calls the read-only `get_addresses` and `search_products` tools on `https://mcp.swiggy.com/im`.
+5. Review live SKU/variant choices. Cart updates and checkout are deliberately blocked in this implementation; do not expect the mock checkout controls to place a real order.
+6. Swiggy's current quickstart documents local development without prior production approval, and separate production access review for going live. Re-check its latest access and redirect URI requirements before sharing or deploying the app.
 
 No client secret is expected in this guide: Swiggy's published direct developer flow says compatible clients use Dynamic Client Registration. Do not invent credentials or share a token with Codex. When we implement the adapter, we will decide the exact local callback URL and secure token handling first.
 
@@ -40,7 +40,8 @@ The public repository does not establish that every independent application has 
 ## Where credentials go
 
 - Gemini: the user-provided `GEMINI_API_KEY` goes in the ignored repository-root `.env`; it is read only by the backend.
-- Retailers: no retailer credential or token is configured in this Stage 0–4 mock implementation. When a live adapter is approved, its OAuth callback and server-side token storage will be designed first. Never put a retailer token in extension files, `extension/`, source control, screenshots or logs.
+- Swiggy OAuth: tokens live only in backend process memory and are cleared on restart. Do not paste tokens into `.env`, extension files, source control, screenshots or logs. A later production-ready persistence design must use secure storage and comply with Swiggy terms.
+- Zepto: no live retailer credential or token is configured. Its connector still needs an independently verified OAuth/client-registration flow before coding.
 - Never commit `.env`. Check with `git status --short` before sharing a patch.
 
 ## What we will decide together before live calls

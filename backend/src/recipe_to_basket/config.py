@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     gemini_api_key: SecretStr | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     database_url: str = "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/recipe_to_basket"
 
     model_config = SettingsConfigDict(

@@ -6,9 +6,9 @@ The user chooses either Swiggy Instamart or Zepto for a shopping session. We do 
 
 ## Current implementation status
 
-As of 2026-12-20, the repository has mock catalogue, cart and checkout adapters only. The official Swiggy Instamart reference lists `search_products`, `update_cart`, `get_cart`, and `checkout`; the user-facing variant selection and approval gates must map to the returned tool contracts. Swiggy's current developer quickstart documents local staging with OAuth 2.1 + PKCE and DCR, then a separate production application/review. Zepto's official repository documents OAuth and live product/cart/order tools and explicitly says orders are real, not sandbox orders. See [CONNECTOR_SETUP.md](CONNECTOR_SETUP.md) for the learner walkthrough.
+Swiggy Instamart now has an official OAuth 2.1 + PKCE sign-in path and live, read-only product search through its MCP server. The access and refresh tokens are held only in backend process memory; restart the local backend and sign in again. Saved addresses and product matches are returned only for the current UI flow; addresses are not persisted. Cart update and checkout remain disabled for Swiggy. Zepto catalogue, cart and checkout remain mock-only. No live order has been placed.
 
-No live adapter, OAuth token, checkout call, or retailer credential has been added. Recheck the official sources below immediately before live work.
+The official Swiggy Instamart reference lists `search_products`, `update_cart`, `get_cart`, and `checkout`; the current live slice uses only `get_addresses` and `search_products`. User-facing variant selection uses the returned SKU and variation identifiers. Before implementing live cart operations, map the exact current `update_cart` and `get_cart` contracts, reconcile the retailer cart, then retain the existing fresh approval gates. See [CONNECTOR_SETUP.md](CONNECTOR_SETUP.md) for the learner walkthrough.
 
 ## Common adapter contract (conceptual)
 
@@ -27,6 +27,7 @@ This is an internal domain interface, not a claim that each retailer exposes exa
 ## Swiggy Instamart
 
 - Treat the official Swiggy Builders Club / Instamart MCP documentation as the first place to verify supported tools and access requirements.
+- The implemented callback is `http://localhost:8000/api/v1/retailers/swiggy/callback`; keep the backend running during the browser consent flow. OAuth data is in-memory for this local learning slice.
 - Verify current application approval, credentials, OAuth flow, redirect URI registration, scopes, rate limits, and terms before enabling a live adapter.
 - Confirm whether product search, serviceability, cart mutation, checkout and order tracking are available to this specific integration/client.
 - Begin with local/mock development. Do not assume local developer access is the same as production approval.
