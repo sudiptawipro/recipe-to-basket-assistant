@@ -230,7 +230,17 @@ class SwiggyMCP:
         raise SwiggyError(f"Swiggy returned no structured result for {name}")
 
     async def call_tools(self, calls: list[tuple[str, dict]], timeout: float = 30.0) -> list[dict]:
-        """Run several tools in one MCP session, in order: one handshake, not one per call."""
+        """Run several tools in one MCP session, in order: one handshake, not one per call.
+
+        A lost or timed-out connection raises TimeoutError, because the last call may have
+        reached Swiggy: callers must look the outcome up, never resend blindly.
+        """
+        try:
+            return await self._call_tools(calls, timeout)
+        except httpx.TransportError as error:
+            raise TimeoutError(f"Swiggy did not answer ({type(error).__name__})") from error
+
+    async def _call_tools(self, calls: list[tuple[str, dict]], timeout: float) -> list[dict]:
         results = []
         async with self._client(timeout) as client:
             headers = await self._open_session(client)

@@ -4,11 +4,16 @@ Retailer-specific MCP shapes stay in this module. The harness and routes only se
 domain models (ProductCandidate, RetailerCart).
 """
 
+import hashlib
 import re
 from decimal import Decimal, InvalidOperation
 
 from recipe_to_basket.domain.products import (
+    BillLine,
     OrderResult,
+    PaymentOption,
+    PaymentStatus,
+    PendingPayment,
     ProductCandidate,
     Retailer,
     RetailerCart,
@@ -70,9 +75,14 @@ class SwiggyInstamartAdapter:
 
     retailer = Retailer.SWIGGY_INSTAMART
 
-    def __init__(self, client: SwiggyMCP, address_id: str | None) -> None:
+    def __init__(
+        self, client: SwiggyMCP, address_id: str | None, memory: dict | None = None
+    ) -> None:
         self.client = client
         self.address_id = address_id
+        # Survives between requests through the session row: the active orders that
+        # existed before checkout, so a later lookup never mistakes an old order for this one.
+        self.memory = memory if memory is not None else {}
 
     def _address(self) -> str:
         if not self.address_id:
@@ -99,22 +109,360 @@ class SwiggyInstamartAdapter:
     async def search_products(self, ingredient_name: str) -> list[ProductCandidate]:
         return (await self.search_many([ingredient_name]))[ingredient_name]
 
-    # Cart and checkout are not wired for Swiggy yet; the API refuses them earlier.
+    # ---- cart ---------------------------------------------------------------------------
+
     async def create_cart(self, items: list[RetailerCartItem]) -> RetailerCart:
-        raise SwiggyError("Live Swiggy cart updates are not enabled yet")
+        """Preview only: read the live cart and say what the approved update would replace.
+
+        Nothing is changed. The total is estimated from search prices; Swiggy sets the real
+        one when the cart is updated.
+        """
+        live = await self.client.call_tool("get_cart", {})
+        wanted = {item.product.retailer_variant_id for item in items}
+        replaces = [
+            f"{line.get('quantity', 1)} x {line.get('itemName', 'item')}"
+            for line in live.get("items", []) or []
+            if line.get("spinId") not in wanted
+        ]
+        total = sum((item.line_total for item in items), Decimal(0))
+        return RetailerCart(
+            retailer=self.retailer,
+            items=items,
+            payable_amount=total,
+            cart_version=_version("preview", self.address_id, _item_key(items)),
+            live=True,
+            estimated=True,
+            replaces=replaces,
+            notices=["Estimated from search prices. Swiggy sets the final total after the update."],
+            address_id=self.address_id,
+        )
 
     async def update_cart(self, items: list[RetailerCartItem], approval_id: str) -> RetailerCart:
-        raise SwiggyError("Live Swiggy cart updates are not enabled yet")
+        """Replace the live cart with exactly the approved items, then read it back."""
+        if not approval_id:
+            raise ValueError("A cart update needs an approval")
+        desired = [
+            {
+                "spinId": item.product.retailer_variant_id,
+                "skuId": item.product.retailer_product_id,
+                "quantity": item.quantity,
+            }
+            for item in items
+        ]
+        if any(not line["spinId"] for line in desired):
+            raise SwiggyError("A selected product has no Swiggy variant id; search again")
+        updated, live = await self.client.call_tools(
+            [
+                ("update_cart", {"selectedAddressId": self._address(), "items": desired}),
+                ("get_cart", {}),
+            ],
+            timeout=45.0,
+        )
+        notices = []
+        for gone in updated.get("removedOutOfStockItems", []) or []:
+            name = gone.get("itemName", "An item") if isinstance(gone, dict) else str(gone)
+            notices.append(f"{name} was out of stock and removed.")
+        for capped in updated.get("reducedQuantityItems", []) or []:
+            notices.append(
+                f"{capped.get('itemName', 'An item')}: {capped.get('requestedQuantity')} asked,"
+                f" {capped.get('cappedQuantity')} allowed. {capped.get('reason') or ''}".strip()
+            )
+        return self._map_cart(live, extra_notices=notices, fallback_items=items)
 
     async def get_cart(
         self, cart_version: str, fallback: RetailerCart | None = None
     ) -> RetailerCart | None:
-        raise SwiggyError("Live Swiggy cart reads are not enabled yet")
+        """Always the live cart: Swiggy owns it, so a stored snapshot is never trusted."""
+        live = await self.client.call_tool("get_cart", {})
+        if live.get("cartAbsent"):
+            return None
+        return self._map_cart(live, fallback_items=fallback.items if fallback else [])
+
+    def _map_cart(
+        self,
+        live: dict,
+        extra_notices: list[str] | None = None,
+        fallback_items: list[RetailerCartItem] | None = None,
+    ) -> RetailerCart:
+        known = {item.product.retailer_variant_id: item.product for item in (fallback_items or [])}
+        items = []
+        for line in live.get("items", []) or []:
+            spin_id, sku_id = line.get("spinId"), line.get("skuId")
+            if not isinstance(spin_id, str) or not isinstance(sku_id, str):
+                continue
+            quantity = max(1, min(50, int(line.get("quantity") or 1)))
+            price = _decimal(line.get("discountedFinalPrice", line.get("mrp", 0)))
+            base = known.get(spin_id)
+            product = ProductCandidate(
+                retailer=self.retailer,
+                retailer_product_id=sku_id,
+                retailer_variant_id=spin_id,
+                ingredient_name=base.ingredient_name if base else str(line.get("itemName", "")),
+                display_name=str(line.get("itemName") or (base.display_name if base else sku_id)),
+                brand=base.brand if base else None,
+                pack_quantity=base.pack_quantity if base else Decimal(1),
+                pack_unit=base.pack_unit if base else str(line.get("itemVariant") or "pack"),
+                available=bool(line.get("isInStockAndAvailable", True)),
+                confidence=Decimal(1),
+                reason="In your Swiggy cart",
+                unit_price=max(price, Decimal(0)),
+            )
+            items.append(
+                RetailerCartItem(product=product, quantity=quantity, line_total=price * quantity)
+            )
+        breakdown = live.get("billBreakdown") or {}
+        to_pay = breakdown.get("toPay") or {}
+        payable = _money(to_pay.get("value")) or _money(live.get("cartTotalAmount")) or Decimal(0)
+        bill_lines = [
+            BillLine(label=str(row.get("label", "")), value=str(row.get("value", "")))
+            for row in breakdown.get("lineItems", []) or []
+            if isinstance(row, dict)
+        ]
+        if to_pay:
+            bill_lines.append(
+                BillLine(
+                    label=str(to_pay.get("label", "To pay")), value=str(to_pay.get("value", ""))
+                )
+            )
+        notices = list(extra_notices or [])
+        for line in live.get("unserviceableItems", []) or []:
+            notices.append(f"{line.get('itemName', 'An item')} can't be delivered to this address.")
+        for line in live.get("items", []) or []:
+            if line.get("isInStockAndAvailable") is False:
+                notices.append(f"{line.get('itemName', 'An item')} is out of stock.")
+            if line.get("maxQuantityMessage"):
+                notices.append(str(line["maxQuantityMessage"]))
+        for key in ("addressWarning",):
+            if live.get(key):
+                notices.append(str(live[key]))
+        warning = live.get("cartWarning") or {}
+        if warning.get("message"):
+            notices.append(str(warning["message"]))
+        details = live.get("selectedAddressDetails") or {}
+        address_id = live.get("selectedAddress") or details.get("id") or self.address_id
+        if self.address_id and address_id and address_id != self.address_id:
+            notices.append("Swiggy's cart uses a different address than the one you chose.")
+        label = ", ".join(
+            str(part)
+            for part in (details.get("name"), details.get("address"), details.get("area"))
+            if part
+        )
+        return RetailerCart(
+            retailer=self.retailer,
+            items=items,
+            payable_amount=payable,
+            # The version changes whenever the live cart, its total or its address changes,
+            # which invalidates an earlier approval.
+            cart_version=_version(live.get("cartId"), address_id, _live_key(live), str(payable)),
+            live=True,
+            bill_lines=bill_lines,
+            notices=notices,
+            address_id=address_id,
+            address_label=label or None,
+        )
+
+    # ---- payment and checkout --------------------------------------------------------------
+
+    async def get_payment_options(self) -> list[PaymentOption]:
+        data = await self.client.call_tool("get_payment_options", {})
+        options: list[PaymentOption] = []
+        platforms = data.get("platforms") or {}
+        for method in (platforms.get("desktop") or {}).get("methods", []) or []:
+            if method.get("enabled") is False or method.get("kind") != "qr":
+                continue
+            options.append(
+                PaymentOption(
+                    key="upi_qr",
+                    label="UPI: scan a QR code with your phone",
+                    method="UPI",
+                    qr=True,
+                    note="Opens a payment page with a QR code. Best on a laptop.",
+                )
+            )
+            break
+        for method in (platforms.get("mobile") or {}).get("methods", []) or []:
+            app_id = method.get("id")
+            if method.get("enabled") is False or method.get("kind") != "intent" or not app_id:
+                continue
+            options.append(
+                PaymentOption(
+                    key=f"upi:{app_id}",
+                    label=f"UPI: {method.get('displayName') or app_id}",
+                    method="UPI",
+                    intent_app=str(app_id),
+                    note="Opens the UPI app; works best on a phone.",
+                )
+            )
+        cod = data.get("cod") or {}
+        if cod.get("available"):
+            cod_method = cod.get("id") if cod.get("id") in {"Cash", "COD"} else "COD"
+            options.append(
+                PaymentOption(
+                    key="cod",
+                    label=str(cod.get("displayName") or "Cash on delivery"),
+                    method=cod_method,
+                )
+            )
+        money = data.get("swiggyMoney") or {}
+        if money.get("available"):
+            options.append(
+                PaymentOption(
+                    key="swiggypay",
+                    label=str(money.get("displayName") or "Swiggy Money"),
+                    method="SwiggyPay",
+                    note="Debits your Swiggy Money balance at once.",
+                )
+            )
+        return options
 
     async def checkout(
-        self, cart: RetailerCart, approval_id: str, cart_version: str
+        self, cart: RetailerCart, approval_id: str, cart_version: str, payment: PaymentOption
     ) -> OrderResult:
-        raise SwiggyError("Live Swiggy checkout is not enabled yet")
+        if not approval_id or cart.cart_version != cart_version:
+            raise ValueError("Checkout approval does not match the cart")
+        options: dict[str, object] = {}
+        if payment.intent_app:
+            options["intentApp"] = payment.intent_app
+        if payment.qr:
+            options["generateUPIQR"] = True
+        if "orders_before" not in self.memory:
+            before = await self.client.call_tool(
+                "get_orders", {"count": 10, "orderType": "INSTAMART", "activeOnly": True}
+            )
+            self.memory["orders_before"] = [
+                str(order.get("orderId")) for order in before.get("orders", []) or []
+            ]
+        # Never sets confirmDuplicate: a duplicate warning goes back to the user instead.
+        data = await self.client.call_tools(
+            [
+                (
+                    "checkout",
+                    {"addressId": self._address(), "paymentMethod": payment.method, **options},
+                )
+            ],
+            timeout=60.0,
+        )
+        return _order_result(data[0])
 
-    async def get_order_by_approval(self, approval_id: str) -> OrderResult | None:
-        raise SwiggyError("Live Swiggy order status is not enabled yet")
+    async def get_order_by_approval(
+        self, approval_id: str, cart: RetailerCart | None = None
+    ) -> OrderResult | None:
+        """After an ambiguous checkout: look for the active Instamart order it made.
+
+        Swiggy gives no idempotency key, so this looks for an active order that did not exist
+        before checkout and whose total matches the approved cart's. No match means unknown,
+        never "safe to retry".
+        """
+        before = self.memory.get("orders_before")
+        if cart is None or before is None:
+            return None
+        data = await self.client.call_tool(
+            "get_orders", {"count": 10, "orderType": "INSTAMART", "activeOnly": True}
+        )
+        for order in data.get("orders", []) or []:
+            total = _money(order.get("totalAmount"))
+            if str(order.get("orderId")) in before:
+                continue
+            if total is not None and abs(total - cart.payable_amount) < 1:
+                return OrderResult(
+                    order_id=str(order.get("orderId")),
+                    status=str(order.get("status") or order.get("currentStatus") or "PLACED"),
+                    delivery_status=str(order.get("currentStatus") or "PLACED"),
+                    message=order.get("statusMessage"),
+                )
+        return None
+
+    async def check_payment(self, order_id: str, payment_ref: dict) -> PaymentStatus:
+        paas_id = payment_ref.get("paas_id")
+        if not paas_id:
+            raise SwiggyError("This order has no UPI payment to check")
+        data = await self.client.call_tool(
+            "check_payment_status", {"paasId": paas_id, "orderId": order_id}
+        )
+        status = PaymentStatus(
+            terminal=bool(data.get("terminal")),
+            success=bool(data.get("isTerminalSuccess")),
+            failure=bool(data.get("isTerminalFailure")),
+            confirmed=bool(data.get("confirmed")),
+            order_status=data.get("orderStatus") or data.get("status"),
+            message=data.get("message"),
+        )
+        if status.success and not status.confirmed:
+            # Swiggy says: confirm only after a terminal success that wasn't auto-confirmed.
+            arguments = {"orderId": order_id, "paasId": paas_id}
+            if payment_ref.get("transaction_id"):
+                arguments["transactionId"] = payment_ref["transaction_id"]
+            confirmed = await self.client.call_tool("confirm_order", arguments)
+            status = status.model_copy(
+                update={
+                    "confirmed": confirmed.get("result") == "success",
+                    "order_status": confirmed.get("orderStatus") or status.order_status,
+                }
+            )
+        return status
+
+
+def _money(value: object) -> Decimal | None:
+    """'₹1,234.50' or 1234.5 -> Decimal('1234.50'); None when there's no number."""
+    if value is None:
+        return None
+    cleaned = re.sub(r"[^0-9.]", "", str(value))
+    if not cleaned:
+        return None
+    try:
+        return Decimal(cleaned)
+    except InvalidOperation:
+        return None
+
+
+def _item_key(items: list[RetailerCartItem]) -> str:
+    return "|".join(sorted(f"{item.product.retailer_variant_id}:{item.quantity}" for item in items))
+
+
+def _live_key(live: dict) -> str:
+    return "|".join(
+        sorted(
+            f"{line.get('spinId')}:{line.get('quantity')}" for line in live.get("items", []) or []
+        )
+    )
+
+
+def _version(*parts: object) -> str:
+    return hashlib.sha256("|".join(str(part) for part in parts).encode()).hexdigest()[:16]
+
+
+def _order_result(data: dict) -> OrderResult:
+    if isinstance(data.get("orders"), list):
+        orders = data["orders"]
+        ids = ",".join(str(order.get("orderId")) for order in orders if order.get("orderId"))
+        ok = bool(data.get("allSucceeded"))
+        return OrderResult(
+            order_id=ids[:80] or "unknown",
+            status="ORDER_CONFIRMED" if ok else "PARTIAL",
+            delivery_status="PLACED" if ok else "CHECK_SWIGGY",
+            message=None
+            if ok
+            else f"{data.get('successCount', 0)} of {data.get('orderCount', len(orders))} orders placed",
+        )
+    status = str(data.get("status") or "PLACED")
+    payment = None
+    if status == "PENDING_PAYMENT":
+        payment = PendingPayment(
+            paas_id=str(data.get("paasId") or ""),
+            transaction_id=data.get("transactionId"),
+            upi_intent_url=data.get("upiIntentUrl"),
+            bridge_url=data.get("bridgeUrl"),
+            is_qr=bool(data.get("isQrFlow")),
+            poll_interval_seconds=int(
+                data.get("pollingIntervalSeconds") or data.get("pollIntervalSeconds") or 5
+            ),
+            max_poll_seconds=int(
+                data.get("maxPollingTimeSeconds") or data.get("maxPollSeconds") or 300
+            ),
+        )
+    return OrderResult(
+        order_id=str(data.get("orderId") or "unknown"),
+        status="ORDER_CONFIRMED" if status not in {"PENDING_PAYMENT", "FAILED"} else status,
+        delivery_status="AWAITING_PAYMENT" if payment else "PLACED",
+        payment=payment,
+    )

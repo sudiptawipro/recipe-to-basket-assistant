@@ -6,9 +6,18 @@ The user chooses either Swiggy Instamart or Zepto for a shopping session. We do 
 
 ## Current implementation status
 
-Swiggy Instamart now has an official OAuth 2.1 + PKCE sign-in path and live, read-only product search through its MCP server. The access and refresh tokens are held only in backend process memory; restart the local backend and sign in again. Saved addresses are fetched live for the UI; only the chosen address ID is stored with the shopping session, never the address text. Cart update and checkout remain disabled for Swiggy. Zepto catalogue, cart and checkout remain mock-only. No live order has been placed.
+Swiggy Instamart now has an official OAuth 2.1 + PKCE sign-in path and live, read-only product search through its MCP server. The access and refresh tokens are held only in backend process memory; restart the local backend and sign in again. Saved addresses are fetched live for the UI; only the chosen address ID is stored with the shopping session, never the address text. Cart update, payment options, checkout and UPI payment status now run live for Swiggy, each through the audited harness and behind its own approval. Zepto catalogue, cart and checkout remain mock-only. The automated tests use a fake Swiggy server only; no test places a real order.
 
-The official Swiggy Instamart reference lists `search_products`, `update_cart`, `get_cart`, `get_payment_options`, `checkout`, `check_payment_status`, and order tracking tools; the current live slice uses only `get_addresses` and `search_products`. User-facing variant selection uses the returned SKU and variation identifiers. `update_cart` replaces the complete desired grocery item list, so the live flow must show the current cart before approval and re-read it after mutation. Checkout must use payment methods returned by `get_payment_options`; the current app's Cash on Delivery and UPI choices are clearly simulated and never call Swiggy. See [CONNECTOR_SETUP.md](CONNECTOR_SETUP.md) for the learner walkthrough.
+The official Swiggy Instamart reference lists `search_products`, `update_cart`, `get_cart`, `get_payment_options`, `checkout`, `check_payment_status`, and order tracking tools; the live flow uses `get_addresses`, `search_products`, `get_cart`, `update_cart`, `get_payment_options`, `checkout`, `get_orders`, `check_payment_status` and `confirm_order`. How each approval is enforced:
+
+1. Cart preview reads the live cart and lists what the update would replace. Nothing changes.
+2. Cart approval sends one `update_cart` with exactly the approved `{spinId, skuId, quantity}` list (it replaces the whole cart), then reads the cart back in the same MCP session. Swiggy's own total, bill lines, out-of-stock and capped-quantity notices are shown from that read.
+3. The cart version is a hash of Swiggy's cart id, address, items and payable total, so any change made in the Swiggy app afterwards invalidates the approval.
+4. Payment options are only those `get_payment_options` returns. The order approval binds the cart version, amount, address id and the chosen option; the option is re-checked against a fresh list right before checkout.
+5. Before `checkout`, the adapter records the active Instamart orders. `confirmDuplicate` is never sent and checkout is never retried. If the reply is lost, the app looks for a new active order with the same total that was not there before; if none is found the session stays submitted and asks you to check the Swiggy app.
+6. UPI returns `PENDING_PAYMENT` with Swiggy's own payment page. The side panel polls `check_payment_status`; `confirm_order` is called only after a terminal success that Swiggy did not confirm by itself.
+
+Assumption to verify on the first live run: the polling interval field names in Swiggy's checkout reply are not documented, so the app falls back to every 5 seconds for up to 5 minutes. See [CONNECTOR_SETUP.md](CONNECTOR_SETUP.md) for the learner walkthrough.
 
 ## Common adapter contract (conceptual)
 

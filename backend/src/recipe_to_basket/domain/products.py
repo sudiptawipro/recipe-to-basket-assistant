@@ -39,11 +39,24 @@ class RetailerCartItem(BaseModel):
     line_total: Decimal
 
 
+class BillLine(BaseModel):
+    label: str
+    value: str
+
+
 class RetailerCart(BaseModel):
     retailer: Retailer
     items: list[RetailerCartItem]
     payable_amount: Decimal
     cart_version: str
+    # Live retailers only. Empty for the mock.
+    live: bool = False
+    estimated: bool = False  # True when the total comes from search prices, before the update
+    bill_lines: list[BillLine] = Field(default_factory=list)
+    notices: list[str] = Field(default_factory=list)
+    replaces: list[str] = Field(default_factory=list)  # items in the live cart that would go
+    address_id: str | None = None
+    address_label: str | None = None
 
 
 class IngredientProductResults(BaseModel):
@@ -53,10 +66,42 @@ class IngredientProductResults(BaseModel):
     candidates: list[ProductCandidate]
 
 
+class PaymentOption(BaseModel):
+    """One way to pay that the retailer offers for the current cart."""
+
+    key: str  # stable id the user's approval is bound to
+    label: str
+    method: str  # the retailer's payment group, e.g. UPI, COD, SwiggyPay
+    intent_app: str | None = None
+    qr: bool = False
+    note: str | None = None
+
+
+class PendingPayment(BaseModel):
+    paas_id: str
+    transaction_id: str | None = None
+    upi_intent_url: str | None = None
+    bridge_url: str | None = None
+    is_qr: bool = False
+    poll_interval_seconds: int = 5
+    max_poll_seconds: int = 300
+
+
 class OrderResult(BaseModel):
     order_id: str
     status: str
     delivery_status: str
+    payment: PendingPayment | None = None
+    message: str | None = None
+
+
+class PaymentStatus(BaseModel):
+    terminal: bool
+    success: bool
+    failure: bool
+    confirmed: bool
+    order_status: str | None = None
+    message: str | None = None
 
 
 def rank_product_candidates(

@@ -102,7 +102,6 @@ p { margin: 6px 0; }
   background: var(--soft); color: var(--primary);
   font-size: 13px; font-weight: 600;
 }
-.eyebrow { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 
 /* Form controls */
 label { display: block; font-size: 13.5px; font-weight: 500; color: var(--muted); margin: 10px 0 6px; }
@@ -211,14 +210,13 @@ legend { padding: 0 6px; font-family: var(--font-serif); font-size: 15.5px; font
 .candidate small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
 .candidate input[type="number"] { width: 96px; min-height: 38px; margin-top: 4px; padding: 6px 10px; }
 .product-pager { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; margin-top: 10px; }
-.product-pager span { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.product-pager span { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .product-pager button { min-height: 38px; }
 
 /* Cart */
 #cart-preview, #verified-cart { margin-top: 14px; padding: 14px; border-radius: 14px; background: var(--panel); }
 #cart-preview ul, #verified-cart ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 #cart-preview li, #verified-cart li { padding: 9px 12px; border-radius: 10px; background: var(--card); font-size: 14px; }
-#cart-preview p:last-child, #verified-cart p:last-child { margin: 10px 2px 0; font-family: var(--font-serif); font-size: 17px; font-weight: 600; }
 #verified-cart > p:first-child { margin: 0 0 8px; color: var(--good); font-weight: 600; }
 
 /* Order approval */
@@ -232,3 +230,66 @@ legend { padding: 0 6px; font-family: var(--font-serif); font-size: 15.5px; font
   button, .candidate, input, textarea, select { transition: none; }
 }
 button.secondary.wide { width: 100%; margin-top: 14px; }
+
+/* Swiggy bill lines under a live cart */
+.bill { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 10px 2px; font-size: 13.5px; color: var(--muted); }
+.bill dt, .bill dd { margin: 0; }
+.bill dd { text-align: right; font-variant-numeric: tabular-nums; }
+.bill dd:last-of-type, .bill dt:last-of-type { color: var(--text); font-weight: 600; padding-top: 4px; border-top: 1px solid var(--line); }
+#cart-preview p.total, #verified-cart p.total {
+  display: flex; justify-content: space-between; align-items: baseline;
+  margin: 10px 2px 4px; font-family: var(--font-serif); font-size: 19px; font-weight: 600; color: var(--text);
+}
+#cart-preview p.warning, #verified-cart p.warning {
+  margin: 8px 0 0; padding: 9px 12px; border-radius: 10px; background: var(--soft); font-size: 13.5px;
+}
+#cart-preview h3, #verified-cart h3 { margin: 0 0 10px; }
+
+/* Progress through the five steps, so a viewer always knows where they are. */
+.progress { list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0 2px; counter-reset: step; }
+.progress li {
+  counter-increment: step; position: relative; padding-top: 10px;
+  font-size: 12px; font-weight: 500; color: var(--muted); text-align: center; white-space: nowrap;
+}
+.progress li::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 4px; border-radius: 2px; background: var(--track); transition: background 0.3s var(--ease); }
+.progress li.done::before { background: color-mix(in srgb, var(--accent) 45%, var(--track)); }
+.progress li.current { color: var(--primary); font-weight: 600; }
+.progress li.current::before { background: var(--accent); }
+
+/* Live retailer: say plainly that this is a real account. */
+.mock-label.live { background: var(--good-soft); color: var(--good); }
+.mock-label.live::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+
+/* Busy button: a small spinner, the label stays readable. */
+button[aria-busy="true"] { opacity: 0.8; cursor: progress; }
+button[aria-busy="true"]::before {
+  content: ""; width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Errors and results each get one clear box. */
+.error-box {
+  margin: 10px 0 0; padding: 10px 12px 10px 14px; border-radius: 12px;
+  background: var(--soft); color: var(--warn); border-left: 3px solid var(--accent);
+  font-size: 14px; font-weight: 500;
+}
+.result-box { margin-top: 12px; padding: 14px; border-radius: 14px; background: var(--good-soft); color: var(--text); }
+.result-box h3 { margin: 0 0 4px; color: var(--good); font-size: 18px; }
+.result-box p { margin: 0; color: var(--muted); font-size: 14px; }
+
+/* The order approval is the one irreversible step, so it looks different. */
+.gate { margin-top: 18px; padding: 14px; border: 1.5px solid var(--accent); border-radius: 16px; background: var(--card); }
+#order-approval-panel.gate { padding-top: 14px; border-top: 1.5px solid var(--accent); }
+.gate .step-head { margin-bottom: 6px; }
+.approval-summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 14px 0 0; padding: 12px; border-radius: 12px; background: var(--panel); font-size: 14px; }
+.approval-summary:empty { display: none; }
+.approval-summary dt { color: var(--muted); }
+.approval-summary dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.approval-summary dd:first-of-type { font-family: var(--font-serif); font-size: 18px; }
+
+@media (prefers-reduced-motion: reduce) {
+  button[aria-busy="true"]::before { animation: none; }
+  .progress li::before { transition: none; }
+}
