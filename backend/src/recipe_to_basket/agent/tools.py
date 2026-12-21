@@ -8,6 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from recipe_to_basket.agent import events
 from recipe_to_basket.agent.workflow import WorkflowState
 from recipe_to_basket.domain.ingredients import (
     MissingIngredient,
@@ -58,6 +59,8 @@ class ToolSpec:
     handler: Callable[[BaseModel], Any | Awaitable[Any]]
     # Overrides the harness default for slow remote tools (a live retailer search batch).
     timeout_seconds: float | None = None
+    # Changes something outside this backend (a retailer cart or order).
+    writes: bool = False
 
 
 class ToolRegistry:
@@ -68,6 +71,9 @@ class ToolRegistry:
         if tool.name in self._tools:
             raise ValueError(f"Tool already registered: {tool.name}")
         self._tools[tool.name] = tool
+
+    def specs(self) -> list[ToolSpec]:
+        return list(self._tools.values())
 
     def allowed_names(self, state: WorkflowState) -> set[str]:
         return {name for name, tool in self._tools.items() if state in tool.allowed_states}
@@ -111,26 +117,67 @@ class Harness:
     async def call(self, name: str, payload: dict[str, Any], state: WorkflowState) -> BaseModel:
         started = perf_counter()
         if self.calls >= self.max_calls:
+            events.emit(
+                "tool_refused",
+                "harness",
+                name,
+                status="limit",
+                state=state.value,
+                detail={"rule": f"At most {self.max_calls} tool calls per request"},
+            )
             raise ToolLimitError("Workflow tool-call limit reached")
         self.calls += 1
+        events.emit(
+            "tool_start",
+            "retailer" if name.startswith("retailer_") else "harness",
+            name,
+            state=state.value,
+            detail={"input": payload, "call": self.calls, "budget": self.max_calls},
+        )
         try:
             result = await self.registry.invoke(name, payload, state, self.timeout_seconds)
         except Exception as error:
+            duration = round((perf_counter() - started) * 1000)
             self._audit(
                 ToolAuditEvent(
                     tool_name=name,
                     status="failed",
-                    duration_ms=round((perf_counter() - started) * 1000),
+                    duration_ms=duration,
                     error_code=type(error).__name__,
                 )
             )
+            if isinstance(error, ToolDeniedError):
+                allowed = sorted(self.registry.allowed_names(state))
+                events.emit(
+                    "tool_refused",
+                    "harness",
+                    name,
+                    status="denied",
+                    state=state.value,
+                    duration_ms=duration,
+                    detail={"rule": f"Not allowed in {state.value}", "allowed": allowed},
+                )
+            else:
+                events.emit(
+                    "tool_end",
+                    "harness",
+                    name,
+                    status="failed",
+                    state=state.value,
+                    duration_ms=duration,
+                    detail={"error": type(error).__name__, "message": str(error)[:200]},
+                )
             raise
-        self._audit(
-            ToolAuditEvent(
-                tool_name=name,
-                status="succeeded",
-                duration_ms=round((perf_counter() - started) * 1000),
-            )
+        duration = round((perf_counter() - started) * 1000)
+        self._audit(ToolAuditEvent(tool_name=name, status="succeeded", duration_ms=duration))
+        events.emit(
+            "tool_end",
+            "harness",
+            name,
+            status="succeeded",
+            state=state.value,
+            duration_ms=duration,
+            detail={"output": result},
         )
         return result
 
@@ -317,6 +364,7 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
             frozenset({WorkflowState.PRODUCTS_CONFIRMED}),
             add_to_cart,
             timeout_seconds=45,
+            writes=True,
         )
     )
     registry.register(
@@ -349,6 +397,7 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
             frozenset({WorkflowState.ORDER_SUBMITTED}),
             checkout,
             timeout_seconds=60,
+            writes=True,
         )
     )
     registry.register(

@@ -4,6 +4,7 @@ from collections.abc import Callable
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from recipe_to_basket.agent import events
 from recipe_to_basket.agent.tools import ToolAuditEvent
 from recipe_to_basket.persistence.models import ToolInvocationRow
 
@@ -33,6 +34,7 @@ def make_tool_audit_sink(
             status=event.status,
             duration_ms=event.duration_ms,
             error_code=event.error_code,
+            run_id=run.run_id if (run := events.current()) else None,
         )
         if not separate:
             db.add(row)

@@ -1,4 +1,5 @@
 import asyncio
+import time
 from abc import ABC, abstractmethod
 from decimal import Decimal
 
@@ -6,6 +7,7 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel
 
+from recipe_to_basket.agent import events
 from recipe_to_basket.config import settings
 from recipe_to_basket.domain.recipes import Ingredient, Recipe
 
@@ -34,6 +36,37 @@ class ModelRecipe(BaseModel):
     title: str
     ingredients: list[ModelIngredient]
     instructions: list[str]
+
+
+def record_model_call(
+    model: str,
+    purpose: str,
+    prompt: str,
+    schema: str,
+    response: object,
+    latency_ms: int,
+    error: str | None,
+) -> None:
+    """Show a model call in the live view: what it was asked, the schema, and the outcome."""
+    usage = getattr(response, "usage_metadata", None)
+    run = events.current()
+    if run is not None:
+        run.model = model
+    events.emit(
+        "model_call",
+        "model",
+        purpose,
+        status="invalid" if error else "valid",
+        duration_ms=latency_ms,
+        detail={
+            "model": model,
+            "prompt": prompt[:400],
+            "schema": schema,
+            "validation": error[:200] if error else "passed",
+            "input_units": getattr(usage, "prompt_token_count", None),
+            "output_units": getattr(usage, "candidates_token_count", None),
+        },
+    )
 
 
 def to_domain_recipe(raw: ModelRecipe, servings: int) -> Recipe:
@@ -71,6 +104,7 @@ class GeminiRecipeProvider(RecipeProvider):
             "short unit (g, kg, ml, l, tsp, tbsp, piece, clove) where possible, and concise "
             "ordered cooking instructions. Do not include nutrition or medical claims."
         )
+        started = time.perf_counter()
         response = await asyncio.to_thread(
             self._client.models.generate_content,
             model=self._model,
@@ -79,9 +113,26 @@ class GeminiRecipeProvider(RecipeProvider):
                 response_mime_type="application/json", response_schema=ModelRecipe
             ),
         )
-        if not response.text:
-            raise ValueError("Recipe provider returned an empty response")
-        return to_domain_recipe(ModelRecipe.model_validate_json(response.text), servings)
+        latency = round((time.perf_counter() - started) * 1000)
+        try:
+            if not response.text:
+                raise ValueError("Recipe provider returned an empty response")
+            recipe = to_domain_recipe(ModelRecipe.model_validate_json(response.text), servings)
+        except ValueError as error:
+            record_model_call(
+                self._model,
+                "generate_recipe",
+                request,
+                "ModelRecipe",
+                response,
+                latency,
+                str(error),
+            )
+            raise
+        record_model_call(
+            self._model, "generate_recipe", request, "ModelRecipe", response, latency, None
+        )
+        return recipe
 
 
 def recipe_provider() -> RecipeProvider:
