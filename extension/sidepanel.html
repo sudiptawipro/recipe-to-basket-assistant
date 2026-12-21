@@ -3,77 +3,86 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Recipe-to-Basket Assistant</title>
-    <style>
-      body { margin: 0; padding: 20px; color: #292d25; background: #f7f3eb; font: 14px/1.5 system-ui, sans-serif; }
-      main { max-width: 460px; margin: 8px auto; }
-      h1 { color: #344536; font-size: 22px; }
-      p, label { color: #555a50; }
-      .card { padding: 16px; background: #fffdf8; border: 1px solid #e5ded2; border-radius: 12px; margin: 14px 0; }
-      input, textarea, button { box-sizing: border-box; width: 100%; padding: 10px; margin: 6px 0 12px; border: 1px solid #c9c4b8; border-radius: 8px; font: inherit; }
-      textarea { min-height: 84px; } button { color: white; background: #344536; cursor: pointer; border: 0; }
-      button:disabled { opacity: .55; cursor: default; }
-      #status { min-height: 1.5em; } ul { padding-left: 20px; }
-      .candidate { display: block; padding: 10px; margin: 8px 0; border: 1px solid #e5ded2; border-radius: 8px; }
-      .candidate input { width: auto; margin: 0 6px 0 0; }
-      .candidate small { display: block; color: #74766d; margin-left: 24px; }
-      .warning { color: #91462e; font-weight: 600; }
-      .mock-label { color: #91462e; font-size: 12px; font-weight: 700; }
-    </style>
+    <title>Recipe to Basket</title>
+    <link rel="stylesheet" href="sidepanel.css" />
   </head>
   <body>
     <main>
-      <h1>Recipe to Basket</h1>
+      <header class="brand">
+        <!-- Simple line basket in clay. -->
+        <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+          <rect x="1" y="1" width="38" height="38" rx="12" fill="var(--soft)" />
+          <path d="M13 17l4-6M27 17l-4-6" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" />
+          <path d="M9.5 17h21l-2.2 11.2a2 2 0 0 1-2 1.6H13.7a2 2 0 0 1-2-1.6z" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" />
+          <path d="M16 21v5M20 21v5M24 21v5" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
+        <div>
+          <h1>Recipe to Basket</h1>
+          <p>From a dish or a recipe to a basket you approve.</p>
+        </div>
+      </header>
+
       <form class="card" id="start-form">
+        <div class="step-head"><span class="step-num">1</span><h2>What are you cooking?</h2></div>
         <label for="dish">Dish idea</label>
         <textarea id="dish" placeholder="Chicken Thai green curry for four"></textarea>
-        <label for="url">Or recipe URL</label>
+        <div class="or">or</div>
+        <label for="url">Recipe URL</label>
         <input id="url" type="url" placeholder="https://example.com/recipe" />
         <label for="servings">Servings</label>
         <input id="servings" type="number" min="1" max="100" value="2" />
         <button type="submit">Create recipe</button>
         <p id="status" role="status"></p>
       </form>
+
       <section class="card" id="recipe-card" hidden>
-        <label for="title">Recipe title</label><input id="title" />
-        <label for="ingredients">Ingredients (one per line)</label><textarea id="ingredients"></textarea>
-        <label for="instructions">Instructions (one per line)</label><textarea id="instructions"></textarea>
+        <div class="step-head"><span class="step-num">2</span><h2>Check the recipe</h2></div>
+        <label for="title">Title</label><input id="title" />
+        <label for="ingredients">Ingredients, one per line</label><textarea id="ingredients"></textarea>
+        <label for="instructions">Steps, one per line</label><textarea id="instructions"></textarea>
         <button id="confirm" type="button">Confirm recipe</button>
         <p id="confirmed" role="status"></p>
       </section>
+
       <section class="card" id="pantry-card" hidden>
-        <h2>Your pantry</h2>
+        <div class="step-head"><span class="step-num">3</span><h2>What's in your pantry?</h2></div>
         <form id="pantry-form">
           <label for="pantry-name">Ingredient</label><input id="pantry-name" required placeholder="Coconut milk" />
-          <label for="pantry-quantity">Quantity</label><input id="pantry-quantity" type="number" min="0" step="any" required />
-          <label for="pantry-unit">Unit</label>
-          <select id="pantry-unit"><option value="ml">ml</option><option value="l">l</option><option value="g">g</option><option value="kg">kg</option><option value="tsp">tsp</option><option value="tbsp">tbsp</option><option value="piece">piece</option><option value="clove">clove</option></select>
-          <button type="submit">Add pantry item</button>
+          <div class="inline-fields">
+            <div><label for="pantry-quantity">Quantity</label><input id="pantry-quantity" type="number" min="0" step="any" required /></div>
+            <div>
+              <label for="pantry-unit">Unit</label>
+              <select id="pantry-unit"><option value="ml">ml</option><option value="l">l</option><option value="g">g</option><option value="kg">kg</option><option value="tsp">tsp</option><option value="tbsp">tbsp</option><option value="piece">piece</option><option value="clove">clove</option></select>
+            </div>
+          </div>
+          <button type="submit" class="secondary wide">Add to pantry</button>
         </form>
         <div id="pantry-items"></div>
         <button id="check-pantry" type="button">Check recipe against pantry</button>
         <div id="pantry-results"></div>
       </section>
+
       <section class="card" id="shopping-card" hidden>
-        <p class="mock-label">MOCK RETAILER CATALOGUE — no real cart or order</p>
-        <h2>Product search</h2>
-        <label for="retailer">Choose one retailer for this session</label>
+        <div class="step-head"><span class="step-num">4</span><h2>Pick your products</h2></div>
+        <p class="mock-label">Mock catalogue. No real cart or order is touched.</p>
+        <label for="retailer">Retailer for this basket</label>
         <select id="retailer"><option value="swiggy_instamart">Swiggy Instamart</option><option value="zepto">Zepto</option></select>
-        <button id="search-products" type="button">Search missing ingredients</button>
+        <button id="search-products" type="button">Find missing ingredients</button>
         <div id="product-results"></div>
         <button id="preview-cart" type="button" hidden>Review selected products</button>
         <div id="cart-preview" hidden></div>
         <button id="approve-cart" type="button" hidden>Approve mock cart update</button>
         <div id="verified-cart" hidden></div>
         <div id="order-approval-panel" hidden>
-          <label for="address">Delivery address for mock approval</label>
-          <textarea id="address" placeholder="Enter the address to include in this approval"></textarea>
-          <label><input id="order-approval" type="checkbox" /> I approve this exact mock cart, amount and address</label>
+          <div class="step-head"><span class="step-num">5</span><h2>Approve the order</h2></div>
+          <label for="address">Delivery address for this approval</label>
+          <textarea id="address" placeholder="Flat, building, street, area, city"></textarea>
+          <label class="check"><input id="order-approval" type="checkbox" /> I approve this exact mock cart, amount and address</label>
           <button id="approve-order" type="button" disabled>Approve mock order</button>
           <p id="order-status" role="status"></p>
         </div>
       </section>
     </main>
+    <script src="dist/sidepanel.js"></script>
   </body>
-  <script src="dist/sidepanel.js"></script>
 </html>

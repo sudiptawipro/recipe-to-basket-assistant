@@ -6,14 +6,17 @@ from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from recipe_to_basket.agent.tools import Harness, ToolDeniedError, ToolLimitError, build_registry
 from recipe_to_basket.agent.workflow import WorkflowState, transition
 from recipe_to_basket.domain.ingredients import (
+    MissingIngredient,
     PantryItem,
     calculate_missing,
     canonical_name,
@@ -23,6 +26,7 @@ from recipe_to_basket.domain.ingredients import (
 from recipe_to_basket.domain.products import (
     CartSelection,
     IngredientProductResults,
+    OrderResult,
     ProductCandidate,
     Retailer,
     RetailerCart,
@@ -31,6 +35,7 @@ from recipe_to_basket.domain.products import (
 from recipe_to_basket.domain.recipes import CreateSessionRequest, Recipe, RecipeSession
 from recipe_to_basket.integrations.llm import recipe_provider
 from recipe_to_basket.integrations.retailers import retailer_adapter
+from recipe_to_basket.persistence.audit import make_tool_audit_sink
 from recipe_to_basket.persistence.database import get_db
 from recipe_to_basket.persistence.models import PantryItemRow, ProductMatchRow, ShoppingSessionRow
 from recipe_to_basket.services.recipe_extraction import extract_recipe, parse_ingredient_text
@@ -45,6 +50,56 @@ app.add_middleware(
 )
 LOCAL_USER_ID = "local-user"
 _APPROVAL_HASH_KEY = secrets.token_bytes(32)
+MAX_TOOL_CALLS_PER_REQUEST = 8
+
+
+@app.exception_handler(ToolDeniedError)
+async def tool_denied(_: Request, __: ToolDeniedError) -> JSONResponse:
+    return JSONResponse(
+        status_code=409, content={"detail": "This step is not available in the current state"}
+    )
+
+
+@app.exception_handler(ToolLimitError)
+async def tool_limit(_: Request, __: ToolLimitError) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": "Tool-call limit reached"})
+
+
+def _harness(db: Session, session: ShoppingSessionRow) -> Harness:
+    """One bounded, audited harness per request.
+
+    Every tool runs only in the workflow states its spec allows, whatever the route does.
+    The adapter is looked up per request so tests can swap it.
+    """
+    adapter = (
+        retailer_adapter(Retailer(session.selected_retailer)) if session.selected_retailer else None
+    )
+    return Harness(
+        build_registry(adapter),
+        max_calls=MAX_TOOL_CALLS_PER_REQUEST,
+        audit_sink=make_tool_audit_sink(db, session.id),
+    )
+
+
+def _pantry(db: Session) -> list[PantryItem]:
+    rows = db.scalars(select(PantryItemRow).where(PantryItemRow.user_id == LOCAL_USER_ID)).all()
+    return [
+        PantryItem(name=row.canonical_name, quantity=row.quantity, unit=row.unit) for row in rows
+    ]
+
+
+async def _missing_via_harness(
+    harness: Harness, session: ShoppingSessionRow, db: Session
+) -> list[MissingIngredient]:
+    result = await harness.call(
+        "calculate_missing_ingredients",
+        {
+            "ingredients": Recipe.model_validate(session.recipe).ingredients,
+            "pantry": _pantry(db),
+        },
+        WorkflowState(session.state),
+    )
+    return result.items
 
 
 class HealthResponse(BaseModel):
@@ -229,7 +284,7 @@ def missing_ingredients(session_id: str, db: Session = Depends(get_db)) -> list[
 
 
 @app.post("/api/v1/sessions/{session_id}/pantry/check", tags=["pantry"])
-def check_pantry(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
+async def check_pantry(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -237,19 +292,13 @@ def check_pantry(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
         session.state = transition(
             WorkflowState.INGREDIENTS_CONFIRMED, WorkflowState.PANTRY_CHECKED
         ).value
-        db.commit()
     elif session.state != WorkflowState.PANTRY_CHECKED.value:
         raise HTTPException(
             status_code=409, detail="Pantry check is not available in the current state"
         )
-    rows = db.scalars(select(PantryItemRow).where(PantryItemRow.user_id == LOCAL_USER_ID)).all()
-    pantry = [
-        PantryItem(name=row.canonical_name, quantity=row.quantity, unit=row.unit) for row in rows
-    ]
-    return [
-        item.model_dump(mode="json")
-        for item in calculate_missing(Recipe.model_validate(session.recipe).ingredients, pantry)
-    ]
+    missing = await _missing_via_harness(_harness(db, session), session, db)
+    db.commit()
+    return [item.model_dump(mode="json") for item in missing]
 
 
 class SelectRetailerRequest(BaseModel):
@@ -299,36 +348,26 @@ async def search_products(
         raise HTTPException(status_code=409, detail="Choose one retailer after checking the pantry")
     # A repeated search replaces earlier candidates; no cart has been touched yet.
     db.execute(delete(ProductMatchRow).where(ProductMatchRow.session_id == session_id))
-    retailer = Retailer(session.selected_retailer)
-    rows = db.scalars(select(PantryItemRow).where(PantryItemRow.user_id == LOCAL_USER_ID)).all()
-    pantry = [
-        PantryItem(name=row.canonical_name, quantity=row.quantity, unit=row.unit) for row in rows
+    harness = _harness(db, session)
+    missing = await _missing_via_harness(harness, session, db)
+    searchable = [
+        {"ingredient_name": item.name, "missing_quantity": item.missing_quantity, "unit": item.unit}
+        for item in missing
+        if not item.uncertain
+        and item.missing_quantity is not None
+        and item.missing_quantity > 0
+        and item.unit
     ]
-    missing = calculate_missing(Recipe.model_validate(session.recipe).ingredients, pantry)
-    adapter = retailer_adapter(retailer)
-    results = []
-    for item in missing:
-        if (
-            item.uncertain
-            or item.missing_quantity is None
-            or item.missing_quantity <= 0
-            or not item.unit
-        ):
-            continue
-        candidates = await adapter.search_products(item.name)
-        results.append(
-            IngredientProductResults(
-                ingredient_name=item.name,
-                missing_quantity=item.missing_quantity,
-                unit=item.unit,
-                candidates=candidates,
-            )
-        )
-        for candidate in candidates:
+    found = await harness.call(
+        "retailer_search_products", {"items": searchable}, WorkflowState(session.state)
+    )
+    results: list[IngredientProductResults] = found.results
+    for item in results:
+        for candidate in item.candidates:
             db.add(
                 ProductMatchRow(
                     session_id=session_id,
-                    ingredient_name=item.name,
+                    ingredient_name=item.ingredient_name,
                     candidate=candidate.model_dump(mode="json"),
                 )
             )
@@ -373,7 +412,7 @@ def _cart_approval_id(session_id: str, cart_version: str) -> str:
 
 
 async def _build_cart(
-    session: ShoppingSessionRow, selections: list[CartSelection], db: Session
+    session: ShoppingSessionRow, selections: list[CartSelection], db: Session, harness: Harness
 ) -> RetailerCart:
     if not session.selected_retailer:
         raise HTTPException(status_code=409, detail="Select a retailer before cart review")
@@ -411,7 +450,32 @@ async def _build_cart(
                 line_total=candidate.unit_price * selection.quantity,
             )
         )
-    return await retailer_adapter(Retailer(session.selected_retailer)).create_cart(items)
+    return await harness.call(
+        "retailer_prepare_cart", {"items": items}, WorkflowState(session.state)
+    )
+
+
+async def _read_cart(
+    harness: Harness,
+    session: ShoppingSessionRow,
+    cart_version: str,
+    fallback: RetailerCart | None = None,
+) -> RetailerCart | None:
+    lookup = await harness.call(
+        "retailer_get_cart",
+        {"cart_version": cart_version, "fallback": fallback},
+        WorkflowState(session.state),
+    )
+    return lookup.cart
+
+
+async def _order_status(
+    harness: Harness, session: ShoppingSessionRow, approval_id: str
+) -> OrderResult | None:
+    lookup = await harness.call(
+        "retailer_get_order_status", {"approval_id": approval_id}, WorkflowState(session.state)
+    )
+    return lookup.order
 
 
 @app.post("/api/v1/sessions/{session_id}/cart/preview", response_model=RetailerCart, tags=["cart"])
@@ -423,7 +487,9 @@ async def preview_cart(
         raise HTTPException(status_code=404, detail="Session not found")
     if session.state != WorkflowState.PRODUCTS_AWAITING_CONFIRMATION.value:
         raise HTTPException(status_code=409, detail="Product choices are not ready for cart review")
-    return await _build_cart(session, request.selections, db)
+    cart = await _build_cart(session, request.selections, db, _harness(db, session))
+    db.commit()  # keeps the SQLite audit row; nothing else changed
+    return cart
 
 
 @app.post("/api/v1/sessions/{session_id}/cart/approve", response_model=RetailerCart, tags=["cart"])
@@ -433,14 +499,13 @@ async def approve_cart(
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
+    harness = _harness(db, session)
     if session.state == WorkflowState.PRODUCTS_CONFIRMED.value:
         if not session.selected_retailer or not session.cart_version:
             raise HTTPException(
                 status_code=409, detail="Approved cart update is missing its recovery reference"
             )
-        recovered = await retailer_adapter(Retailer(session.selected_retailer)).get_cart(
-            session.cart_version
-        )
+        recovered = await _read_cart(harness, session, session.cart_version)
         if recovered is None:
             raise HTTPException(
                 status_code=503,
@@ -454,20 +519,21 @@ async def approve_cart(
         return recovered
     if session.state != WorkflowState.PRODUCTS_AWAITING_CONFIRMATION.value:
         raise HTTPException(status_code=409, detail="Cart changes require a current product review")
-    cart = await _build_cart(session, request.selections, db)
+    cart = await _build_cart(session, request.selections, db, harness)
     session.state = transition(
         WorkflowState.PRODUCTS_AWAITING_CONFIRMATION, WorkflowState.PRODUCTS_CONFIRMED
     ).value
     session.cart_snapshot = cart.model_dump(mode="json")
     session.cart_version = cart.cart_version
     db.commit()
-    adapter = retailer_adapter(Retailer(session.selected_retailer))
     try:
-        cart = await adapter.update_cart(
-            cart.items, _cart_approval_id(session_id, cart.cart_version)
+        cart = await harness.call(
+            "retailer_add_to_cart",
+            {"items": cart.items, "approval_id": _cart_approval_id(session_id, cart.cart_version)},
+            WorkflowState(session.state),
         )
     except TimeoutError:
-        recovered = await adapter.get_cart(cart.cart_version)
+        recovered = await _read_cart(harness, session, cart.cart_version)
         if recovered is None:
             raise HTTPException(
                 status_code=503,
@@ -490,9 +556,7 @@ async def get_cart(session_id: str, db: Session = Depends(get_db)) -> RetailerCa
     stored_cart = (
         RetailerCart.model_validate(session.cart_snapshot) if session.cart_snapshot else None
     )
-    current = await retailer_adapter(Retailer(session.selected_retailer)).get_cart(
-        session.cart_version, stored_cart
-    )
+    current = await _read_cart(_harness(db, session), session, session.cart_version, stored_cart)
     if current is None:
         raise HTTPException(status_code=502, detail="Retailer cart could not be read back")
     if (
@@ -513,6 +577,8 @@ async def get_cart(session_id: str, db: Session = Depends(get_db)) -> RetailerCa
         db.commit()
     elif session.state != WorkflowState.CART_VERIFIED.value:
         raise HTTPException(status_code=409, detail="No cart is ready for verification")
+    else:
+        db.commit()  # keeps the SQLite audit row; nothing else changed
     return current
 
 
@@ -527,9 +593,9 @@ async def approve_order(
         raise HTTPException(status_code=404, detail="Session not found")
     if not session.selected_retailer or not session.cart_version or not session.cart_snapshot:
         raise HTTPException(status_code=409, detail="No verified cart is available")
-    adapter = retailer_adapter(Retailer(session.selected_retailer))
+    harness = _harness(db, session)
     if session.state == WorkflowState.ORDER_SUBMITTED.value and session.approval_hash:
-        recovered = await adapter.get_order_by_approval(session.approval_hash)
+        recovered = await _order_status(harness, session, session.approval_hash)
         if recovered is None:
             raise HTTPException(
                 status_code=503,
@@ -553,8 +619,8 @@ async def approve_order(
             retailer=Retailer(session.selected_retailer),
             delivery_status="PLACED",
         )
-    cart = await adapter.get_cart(
-        session.cart_version, RetailerCart.model_validate(session.cart_snapshot)
+    cart = await _read_cart(
+        harness, session, session.cart_version, RetailerCart.model_validate(session.cart_snapshot)
     )
     if cart is None:
         raise HTTPException(
@@ -593,9 +659,13 @@ async def approve_order(
     ).value
     db.commit()
     try:
-        order_result = await adapter.checkout(cart, approval_hash, request.cart_version)
+        order_result = await harness.call(
+            "retailer_checkout",
+            {"cart": cart, "approval_id": approval_hash, "cart_version": request.cart_version},
+            WorkflowState(session.state),
+        )
     except TimeoutError:
-        order_result = await adapter.get_order_by_approval(approval_hash)
+        order_result = await _order_status(harness, session, approval_hash)
         if order_result is None:
             raise HTTPException(
                 status_code=503,

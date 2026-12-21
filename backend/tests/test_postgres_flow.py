@@ -12,13 +12,17 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, delete
+from sqlalchemy import create_engine, delete, select
 from sqlalchemy.orm import Session
 
 from recipe_to_basket.domain.recipes import Recipe
 from recipe_to_basket.main import app
 from recipe_to_basket.persistence.database import get_db
-from recipe_to_basket.persistence.models import PantryItemRow, ShoppingSessionRow
+from recipe_to_basket.persistence.models import (
+    PantryItemRow,
+    ShoppingSessionRow,
+    ToolInvocationRow,
+)
 from recipe_to_basket.services.recipe_extraction import parse_jsonld_recipe
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
@@ -134,3 +138,33 @@ def test_full_flow_on_postgres(pg_client: TestClient) -> None:
     status = client.get(f"/api/v1/orders/{order.json()['order_id']}")
     assert status.status_code == 200
     assert client.get(f"/api/v1/sessions/{session_id}").json()["state"] == "ORDER_CONFIRMED"
+
+    # Reading the cart after the order is not allowed. The refused tool call is still
+    # recorded, although this request never commits: the audit has its own session.
+    late = client.get(f"/api/v1/sessions/{session_id}/cart")
+    assert late.status_code == 409
+
+    engine = create_engine(DATABASE_URL)
+    with Session(engine) as db:
+        rows = db.scalars(
+            select(ToolInvocationRow)
+            .where(ToolInvocationRow.session_id == session_id)
+            .order_by(ToolInvocationRow.id)
+        ).all()
+    engine.dispose()
+    assert [(row.tool_name, row.status) for row in rows] == [
+        ("calculate_missing_ingredients", "succeeded"),  # pantry check
+        ("calculate_missing_ingredients", "succeeded"),  # first search
+        ("retailer_search_products", "succeeded"),
+        ("calculate_missing_ingredients", "succeeded"),  # repeated search
+        ("retailer_search_products", "succeeded"),
+        ("retailer_prepare_cart", "succeeded"),  # preview
+        ("retailer_prepare_cart", "succeeded"),  # approval re-prices the same selection
+        ("retailer_add_to_cart", "succeeded"),
+        ("retailer_get_cart", "succeeded"),  # read-back
+        ("retailer_get_cart", "succeeded"),  # re-read before checkout
+        ("retailer_checkout", "succeeded"),
+        ("retailer_get_cart", "failed"),
+    ]
+    assert rows[-1].error_code == "ToolDeniedError"
+    assert all(row.duration_ms >= 0 for row in rows)
