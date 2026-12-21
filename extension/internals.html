@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Under the hood</title>
+    <link rel="stylesheet" href="internals.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="title">
+        <h1>Under the hood</h1>
+        <p id="session-title">Waiting for the side panel</p>
+      </div>
+      <div class="controls">
+        <label for="session-pick" class="visually-hidden">Session</label>
+        <select id="session-pick"><option value="">Follow the newest session</option></select>
+        <button id="replay" type="button" class="secondary">Replay</button>
+        <button id="live" type="button" class="secondary" hidden>Back to live</button>
+        <span id="connection" class="pill" role="status">Connecting</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="side">
+        <section class="panel">
+          <h2>Workflow state</h2>
+          <p id="state-now" class="state-now">None yet</p>
+          <ol id="state-path" class="state-path"></ol>
+        </section>
+        <section class="panel">
+          <h2>Tools in this state</h2>
+          <p class="hint">Lit: the harness allows it now. Marked writes: changes your cart or order.</p>
+          <ul id="tools" class="tools"></ul>
+        </section>
+        <section class="panel">
+          <h2>Approvals</h2>
+          <ul id="approvals" class="approvals"><li class="empty">None yet</li></ul>
+        </section>
+      </aside>
+
+      <section class="timeline-wrap" aria-label="Timeline">
+        <div class="lanes" aria-hidden="true">
+          <span>You</span><span>API</span><span>Harness</span><span>Model</span><span>Shop</span>
+        </div>
+        <div id="timeline" class="timeline">
+          <p class="empty big">Use the side panel. Each step you take shows up here as it happens.</p>
+        </div>
+      </section>
+
+      <aside id="detail" class="detail" hidden>
+        <div class="detail-head">
+          <h2 id="detail-title">Event</h2>
+          <button id="detail-close" type="button" class="secondary">Close</button>
+        </div>
+        <dl id="detail-facts" class="facts"></dl>
+        <pre id="detail-json"></pre>
+        <p class="hint">Addresses, phone numbers, tokens and payment references are masked before they leave the backend.</p>
+      </aside>
+    </main>
+    <script src="dist/internals.js"></script>
+  </body>
+</html>

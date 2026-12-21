@@ -141,9 +141,10 @@ class Harness:
             )
             raise ToolLimitError("Workflow tool-call limit reached")
         self.calls += 1
+        lane = "retailer" if name.startswith("retailer_") else "harness"
         events.emit(
             "tool_start",
-            "retailer" if name.startswith("retailer_") else "harness",
+            lane,
             name,
             state=state.value,
             detail={"input": payload, "call": self.calls, "budget": self.max_calls},
@@ -174,7 +175,7 @@ class Harness:
             else:
                 events.emit(
                     "tool_end",
-                    "harness",
+                    lane,
                     name,
                     status="failed",
                     state=state.value,
@@ -186,7 +187,7 @@ class Harness:
         self._audit(ToolAuditEvent(tool_name=name, status="succeeded", duration_ms=duration))
         events.emit(
             "tool_end",
-            "harness",
+            lane,
             name,
             status="succeeded",
             state=state.value,
