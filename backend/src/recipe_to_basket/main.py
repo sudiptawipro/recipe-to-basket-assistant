@@ -42,7 +42,7 @@ from recipe_to_basket.domain.products import (
     rank_product_candidates,
 )
 from recipe_to_basket.domain.recipes import CreateSessionRequest, Recipe, RecipeSession
-from recipe_to_basket.integrations.llm import recipe_provider
+from recipe_to_basket.integrations.llm import agent_planner, recipe_provider
 from recipe_to_basket.integrations.retailers import retailer_adapter
 from recipe_to_basket.integrations.swiggy_adapter import SwiggyInstamartAdapter
 from recipe_to_basket.integrations.swiggy_mcp import SwiggyError, swiggy_mcp
@@ -562,6 +562,139 @@ def select_retailer(
 
 class ProductSearchRequest(BaseModel):
     address_id: str | None = Field(default=None, min_length=1, max_length=160)
+    # Overrides AGENT_MODE for one search: "fixed" runs the deterministic pipeline only.
+    mode: Literal["agent", "fixed"] | None = None
+
+
+class ProductPick(BaseModel):
+    ingredient_name: str
+    retailer_product_id: str
+    packs: int = Field(ge=1, le=50)
+    reason: str = Field(max_length=240)
+
+
+class ProductPicks(BaseModel):
+    """What the agent hands back: one suggested product per ingredient, with a reason."""
+
+    picks: list[ProductPick]
+
+
+AGENT_SEARCH_GOAL = (
+    "Suggest one product for each ingredient to buy. Call retailer_search_products to see what "
+    "the shop has; you may search several ingredients in one call. If an ingredient has no "
+    "suitable match, search again with a simpler or more common name in the query field, "
+    "keeping its ingredient_name. Prefer in-stock products whose pack covers the amount for "
+    "the least spend. Then call finish with a pick for every ingredient you found a product "
+    "for, using a retailer_product_id from the results and the number of packs to buy."
+)
+
+
+def _candidate_line(candidate: ProductCandidate) -> str:
+    stock = "in stock" if candidate.available else "out of stock"
+    brand = f"{candidate.brand} " if candidate.brand else ""
+    return (
+        f"{candidate.retailer_product_id} | {brand}{candidate.display_name} | "
+        f"{candidate.pack_quantity} {candidate.pack_unit} | Rs {candidate.unit_price} | {stock}"
+    )
+
+
+async def _search_with_agent(
+    harness: Harness, session: ShoppingSessionRow, searchable: list[dict], planner
+) -> list[IngredientProductResults]:
+    """Product discovery as a bounded agent loop, with the fixed pipeline filling any gap."""
+    state = WorkflowState(session.state)
+    wanted = {item["ingredient_name"]: item for item in searchable}
+    found: dict[str, dict[str, ProductCandidate]] = {name: {} for name in wanted}
+    searched: set[str] = set()
+
+    def summarise(_tool: str, output: BaseModel) -> str:
+        lines = []
+        for group in output.results:  # type: ignore[attr-defined]
+            if group.ingredient_name in found:
+                searched.add(group.ingredient_name)
+                for candidate in group.candidates:
+                    found[group.ingredient_name].setdefault(
+                        candidate.retailer_product_id, candidate
+                    )
+            top = rank_product_candidates(
+                group.candidates, group.ingredient_name, group.missing_quantity, group.unit
+            )
+            text = "; ".join(_candidate_line(candidate) for candidate in top) or "no products"
+            lines.append(f"{group.ingredient_name}: {text}")
+        return "\n".join(lines)
+
+    context = (
+        "Ingredients to buy:\n"
+        + "\n".join(
+            f"- {name}: {item['missing_quantity']} {item['unit']}" for name, item in wanted.items()
+        )
+        + f"\nShop: {session.selected_retailer}"
+    )
+    outcome = await harness.run_agent(
+        planner,
+        goal=AGENT_SEARCH_GOAL,
+        context=context,
+        state=state,
+        finish=ProductPicks,
+        summarise=summarise,
+        max_steps=4,
+    )
+    picks: dict[str, ProductPick] = {}
+    if outcome.finished:
+        for pick in outcome.result.picks:
+            if pick.retailer_product_id in found.get(pick.ingredient_name, {}):
+                picks[pick.ingredient_name] = pick
+            else:
+                events.emit(
+                    "tool_refused",
+                    "harness",
+                    "finish",
+                    status="invalid_pick",
+                    state=state.value,
+                    detail={
+                        "rule": "A pick must be a product the search returned for that ingredient",
+                        "ingredient": pick.ingredient_name,
+                    },
+                )
+    missing = [name for name in wanted if name not in searched]
+    if missing or not outcome.finished:
+        events.emit(
+            "fallback",
+            "harness",
+            "fixed pipeline",
+            state=state.value,
+            detail={
+                "reason": outcome.reason or "the agent left some ingredients unsearched",
+                "ingredients": missing,
+            },
+        )
+    if missing:
+        try:
+            filled = await harness.call(
+                "retailer_search_products",
+                {"items": [wanted[name] for name in missing]},
+                state,
+            )
+            summarise("retailer_search_products", filled)
+        except ToolLimitError:
+            pass  # the budget is spent; return what the agent found
+    results = []
+    for name, item in wanted.items():
+        pick = picks.get(name)
+        results.append(
+            IngredientProductResults(
+                ingredient_name=name,
+                missing_quantity=item["missing_quantity"],
+                unit=item["unit"],
+                candidates=rank_product_candidates(
+                    list(found[name].values()), name, item["missing_quantity"], item["unit"]
+                ),
+                pick_product_id=pick.retailer_product_id if pick else None,
+                pick_quantity=pick.packs if pick else None,
+                pick_reason=pick.reason if pick else None,
+            )
+        )
+    return results
 
 
 @app.post(
@@ -610,23 +743,27 @@ async def search_products(
             )
         session.retailer_address_id = request.address_id
         harness = _harness(db, session)  # rebuilt so the adapter uses the chosen address
+    planner = agent_planner() if (request.mode or "agent") == "agent" else None
     try:
-        found = await harness.call(
-            "retailer_search_products", {"items": searchable}, WorkflowState(session.state)
-        )
+        if planner is not None and searchable:
+            results = await _search_with_agent(harness, session, searchable, planner)
+        else:
+            found = await harness.call(
+                "retailer_search_products", {"items": searchable}, WorkflowState(session.state)
+            )
+            results = [
+                item.model_copy(
+                    update={
+                        "candidates": rank_product_candidates(
+                            item.candidates, item.ingredient_name, item.missing_quantity, item.unit
+                        )
+                    }
+                )
+                for item in found.results
+            ]
     except SwiggyError as error:
         db.commit()  # keeps the SQLite audit row of the failed call
         raise HTTPException(status_code=502, detail=str(error)) from error
-    results = [
-        item.model_copy(
-            update={
-                "candidates": rank_product_candidates(
-                    item.candidates, item.ingredient_name, item.missing_quantity, item.unit
-                )
-            }
-        )
-        for item in found.results
-    ]
     for item in results:
         for candidate in item.candidates:
             db.add(

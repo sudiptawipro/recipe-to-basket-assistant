@@ -4,7 +4,7 @@ type Session = { session_id: string; state: string; recipe: Recipe };
 type Missing = { name: string; required_quantity: string | null; pantry_quantity_used: string; missing_quantity: string | null; unit: string | null; uncertain: boolean };
 type PantryItem = { id: number; name: string; quantity: string; unit: string | null };
 type Candidate = { retailer: string; retailer_product_id: string; retailer_variant_id?: string | null; ingredient_name: string; display_name: string; brand: string | null; pack_quantity: string; pack_unit: string; available: boolean; confidence: string; reason: string; unit_price: string; recommended_quantity?: number | null; estimated_total?: string | null };
-type ProductResults = { ingredient_name: string; missing_quantity: string; unit: string; candidates: Candidate[] };
+type ProductResults = { ingredient_name: string; missing_quantity: string; unit: string; candidates: Candidate[]; pick_product_id?: string | null; pick_quantity?: number | null; pick_reason?: string | null };
 type Cart = {
   retailer: string; items: { product: Candidate; quantity: number; line_total: string }[]; payable_amount: string; cart_version: string;
   live?: boolean; estimated?: boolean; bill_lines?: { label: string; value: string }[]; notices?: string[]; replaces?: string[]; address_id?: string | null; address_label?: string | null;
@@ -313,6 +313,10 @@ document.querySelector<HTMLButtonElement>("#search-products")!.addEventListener(
     await apiRequest(`/api/v1/sessions/${sessionId}/retailer`, jsonBody({ retailer }));
     const address_id = retailer === "swiggy_instamart" ? (document.querySelector<HTMLSelectElement>("#swiggy-address")!).value : null;
     productGroups = await apiRequest<ProductResults[]>(`/api/v1/sessions/${sessionId}/products/search`, jsonBody({ address_id }));
+    // The agent's suggestions start selected; the person can change any of them.
+    productGroups.forEach((group, index) => {
+      if (group.pick_product_id) selectedProducts.set(index, { retailer_product_id: group.pick_product_id, quantity: group.pick_quantity ?? 1 });
+    });
     renderProductGroup();
   } catch (error) {
     showError(resultTarget, error, "Product search failed.");
@@ -346,7 +350,15 @@ function renderProductGroup(): void {
     if (candidate.estimated_total) detail.textContent += ` · suggested ${candidate.recommended_quantity} pack${candidate.recommended_quantity === 1 ? "" : "s"}, about ${money(candidate.estimated_total)} total`;
     radio.addEventListener("change", () => { selectedProducts.set(activeProductIndex, { retailer_product_id: candidate.retailer_product_id, quantity: Number(quantity.value) }); });
     quantity.addEventListener("input", () => { if (radio.checked) selectedProducts.set(activeProductIndex, { retailer_product_id: candidate.retailer_product_id, quantity: Number(quantity.value) }); });
-    label.append(radio, text, detail, quantityLabel, quantity); group.append(label);
+    if (item.pick_product_id === candidate.retailer_product_id) {
+      label.classList.add("picked");
+      const pick = document.createElement("small"); pick.className = "agent-pick";
+      pick.textContent = `Agent's pick: ${item.pick_reason ?? "best match"}`;
+      label.append(radio, text, pick, detail, quantityLabel, quantity);
+    } else {
+      label.append(radio, text, detail, quantityLabel, quantity);
+    }
+    group.append(label);
   }
   target.append(group);
   pager.hidden = false;

@@ -8,6 +8,7 @@ from google.genai import types
 from pydantic import BaseModel
 
 from recipe_to_basket.agent import events
+from recipe_to_basket.agent.tools import AgentStep, PlannerReply
 from recipe_to_basket.config import settings
 from recipe_to_basket.domain.recipes import Ingredient, Recipe
 
@@ -133,6 +134,40 @@ class GeminiRecipeProvider(RecipeProvider):
             self._model, "generate_recipe", request, "ModelRecipe", response, latency, None
         )
         return recipe
+
+
+class GeminiPlanner:
+    """The model behind the agent loop: one structured reply per step, nothing else."""
+
+    def __init__(self, api_key: str, model: str) -> None:
+        self._client = genai.Client(api_key=api_key)
+        self.model = model
+
+    async def step(self, prompt: str) -> PlannerReply:
+        response = await asyncio.to_thread(
+            self._client.models.generate_content,
+            model=self.model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=AgentStep,
+                temperature=0.2,
+            ),
+        )
+        usage = getattr(response, "usage_metadata", None)
+        return PlannerReply(
+            text=response.text or "",
+            input_units=getattr(usage, "prompt_token_count", None),
+            output_units=getattr(usage, "candidates_token_count", None),
+        )
+
+
+def agent_planner() -> GeminiPlanner | None:
+    """The planner for the agent loop, or None when the loop is off or no key is set."""
+    if settings.agent_mode != "agent" or settings.gemini_api_key is None:
+        return None
+    key = settings.gemini_api_key.get_secret_value().strip()
+    return GeminiPlanner(key, settings.gemini_model) if key else None
 
 
 def recipe_provider() -> RecipeProvider:

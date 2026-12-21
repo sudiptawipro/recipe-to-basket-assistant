@@ -64,6 +64,10 @@ class IngredientProductResults(BaseModel):
     missing_quantity: Decimal
     unit: str
     candidates: list[ProductCandidate]
+    # The agent's suggestion, shown pre-selected. The person still confirms the products.
+    pick_product_id: str | None = None
+    pick_quantity: int | None = None
+    pick_reason: str | None = None
 
 
 class PaymentOption(BaseModel):
