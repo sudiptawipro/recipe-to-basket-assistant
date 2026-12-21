@@ -361,6 +361,7 @@ function updateOrderApprovalButton(): void {
 
 document.querySelector<HTMLInputElement>("#order-approval")!.addEventListener("change", updateOrderApprovalButton);
 document.querySelector<HTMLTextAreaElement>("#address")!.addEventListener("input", updateOrderApprovalButton);
+document.querySelector<HTMLSelectElement>("#payment-method")!.addEventListener("change", updateOrderApprovalButton);
 document.querySelector<HTMLButtonElement>("#approve-order")!.addEventListener("click", async () => {
   if (!currentCart) return;
   const status = document.querySelector<HTMLElement>("#order-status")!;
@@ -368,8 +369,11 @@ document.querySelector<HTMLButtonElement>("#approve-order")!.addEventListener("c
   try {
     const order = await apiRequest<Order>(`/api/v1/sessions/${sessionId}/order/approve`, jsonBody({
       cart_version: currentCart.cart_version, payable_amount: currentCart.payable_amount,
-      delivery_address: deliveryAddress, approved: true,
+      delivery_address: deliveryAddress,
+      payment_method: (document.querySelector<HTMLSelectElement>("#payment-method")!).value,
+      approved: true,
     }));
-    status.textContent = `Mock order ${order.order_id}: ${order.status}. Delivery status: ${order.delivery_status}. No real order was placed.`;
+    const method = (document.querySelector<HTMLSelectElement>("#payment-method")!).selectedOptions[0].textContent;
+    status.textContent = `Mock order ${order.order_id}: ${order.status}. Payment: ${method}. Delivery status: ${order.delivery_status}. No real order was placed.`;
   } catch (error) { status.textContent = error instanceof Error ? error.message : "Order approval failed."; }
 });

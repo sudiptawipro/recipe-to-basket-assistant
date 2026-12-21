@@ -271,6 +271,7 @@ def test_cart_and_checkout_require_separate_fresh_approvals(
     base = {
         "cart_version": verified["cart_version"],
         "delivery_address": "12 Test Road, Bengaluru",
+        "payment_method": "upi_handoff_mock",
         "approved": True,
     }
     stale = client.post(
@@ -283,6 +284,7 @@ def test_cart_and_checkout_require_separate_fresh_approvals(
     )
     assert order.status_code == 200
     assert order.json()["delivery_status"] == "PLACED"
+    assert order.json()["status"] == "ORDER_CONFIRMED"
     duplicate = client.post(
         "/api/v1/sessions/approval-1/order/approve",
         json={**base, "payable_amount": verified["payable_amount"]},

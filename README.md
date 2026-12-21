@@ -37,7 +37,7 @@ The LLM provider must sit behind an adapter so the application is not coupled to
 
 ## Current status
 
-The local app implements the full dish-to-mock-order journey. It has no live retailer OAuth connection, no production access, and no real cart or delivery capability. Validate current official documentation, permissions and terms before enabling live integrations.
+The local app implements the full dish-to-mock-order journey. Swiggy OAuth and live address/product search are enabled; cart updates, payment and checkout remain simulated. Zepto remains mock-only. Validate current official documentation, permissions and terms before enabling live cart or order operations.
 
 ## Local setup
 

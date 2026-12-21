@@ -441,6 +441,7 @@ async def search_products(
             raise HTTPException(
                 status_code=422, detail="Choose a saved Swiggy address before searching"
             )
+        session.retailer_address_id = request.address_id
         if len(searchable) > 20:
             raise HTTPException(
                 status_code=422, detail="Search is limited to 20 missing ingredients at a time"
@@ -552,6 +553,7 @@ class OrderApprovalRequest(BaseModel):
     cart_version: str = Field(min_length=1, max_length=64)
     payable_amount: Decimal = Field(ge=0)
     delivery_address: str = Field(min_length=8, max_length=500)
+    payment_method: Literal["cash_on_delivery_mock", "upi_handoff_mock"] = "cash_on_delivery_mock"
     approved: Literal[True]
 
 
@@ -563,7 +565,10 @@ class OrderResponse(BaseModel):
 
 
 def _order_approval_hash(request: OrderApprovalRequest) -> str:
-    message = f"{request.cart_version}|{request.payable_amount}|{request.delivery_address.strip()}".encode()
+    message = (
+        f"{request.cart_version}|{request.payable_amount}|{request.delivery_address.strip()}|"
+        f"{request.payment_method}"
+    ).encode()
     return hmac.new(_APPROVAL_HASH_KEY, message, hashlib.sha256).hexdigest()
 
 

@@ -1,7 +1,7 @@
-"""Narrow Swiggy Instamart MCP client for local, read-only discovery.
+"""Swiggy Instamart MCP client for approved cart operations and discovery.
 
 OAuth tokens stay in process memory and never enter the database, extension, or logs.
-This client intentionally exposes only address listing and product search in this slice.
+Cart updates replace the full item list and must be followed by a cart read-back.
 """
 
 import base64
@@ -216,6 +216,26 @@ class SwiggyMCP:
                 except ValueError:
                     continue
         raise SwiggyError("Swiggy returned no structured results")
+
+    async def get_cart(self) -> dict:
+        return await self.call_tool("get_cart", {})
+
+    async def update_cart(self, address_id: str, items: list[dict]) -> dict:
+        if not address_id or not items:
+            raise ValueError("A saved address and complete desired item list are required")
+        return await self.call_tool(
+            "update_cart", {"selectedAddressId": address_id, "items": items}
+        )
+
+    async def get_payment_options(self) -> dict:
+        return await self.call_tool("get_payment_options", {})
+
+    async def checkout(self, address_id: str, payment_method: str, **options: object) -> dict:
+        if not address_id or payment_method not in {"UPI", "Cash", "COD", "SwiggyPay"}:
+            raise ValueError("A saved address and documented payment method are required")
+        return await self.call_tool(
+            "checkout", {"addressId": address_id, "paymentMethod": payment_method, **options}
+        )
 
 
 swiggy_mcp = SwiggyMCP()

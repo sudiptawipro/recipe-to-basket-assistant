@@ -14,6 +14,7 @@ class ShoppingSessionRow(Base):
     user_id: Mapped[str] = mapped_column(String(80), index=True, default="local-user")
     state: Mapped[str] = mapped_column(String(48), index=True)
     selected_retailer: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    retailer_address_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
     cart_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     cart_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     order_id: Mapped[str | None] = mapped_column(String(80), nullable=True)

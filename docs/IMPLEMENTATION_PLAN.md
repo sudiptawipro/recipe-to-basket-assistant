@@ -12,7 +12,7 @@ The goal is to produce a working, understandable vertical slice at every stage. 
 - Stage 5: exact candidate/pack-count preview, explicit cart approval, mock cart update and read-back verification are implemented.
 - Stage 6: separate approval bound to cart version, amount and delivery address; mock order status and duplicate-call idempotency are implemented. Delivery status is a mock `PLACED` result, not a real delivery.
 
-The full local mock journey works in the extension. Real retailer search/cart/checkout and delivery tracking still require connector onboarding and approved live adapters. The current API uses a fixed `local-user` identity and is a local learning build, not a deployed multi-user service.
+The full local mock journey works in the extension. The checkout demo now includes simulated Cash on Delivery and UPI handoff choices; approval binds the selected mock method to the cart version, amount and address. It collects no payment details and does not place an order. Real retailer search/cart/checkout and delivery tracking still require approved live adapters. The current API uses a fixed `local-user` identity and is a local learning build, not a deployed multi-user service.
 
 Each stage should have a learning demo and explanation. Use [LEARNING_GUIDE.md](LEARNING_GUIDE.md) alongside the acceptance criteria below.
 

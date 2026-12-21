@@ -94,7 +94,13 @@
           <div class="step-head"><span class="step-num">5</span><h2>Approve the order</h2></div>
           <label for="address">Delivery address for this approval</label>
           <textarea id="address" placeholder="Flat, building, street, area, city"></textarea>
-          <label class="check"><input id="order-approval" type="checkbox" /> I approve this exact mock cart, amount and address</label>
+          <label for="payment-method">Mock payment method</label>
+          <select id="payment-method">
+            <option value="cash_on_delivery_mock">Cash on delivery (simulated)</option>
+            <option value="upi_handoff_mock">UPI handoff (simulated; no payment request)</option>
+          </select>
+          <p class="empty">Checkout is simulated. No payment details are collected and no retailer order is placed.</p>
+          <label class="check"><input id="order-approval" type="checkbox" /> I approve this exact mock cart, amount, address and payment method</label>
           <button id="approve-order" type="button" disabled>Approve mock order</button>
           <p id="order-status" role="status"></p>
         </div>
