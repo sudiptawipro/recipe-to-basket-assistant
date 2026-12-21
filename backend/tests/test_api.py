@@ -319,3 +319,64 @@ def test_recipe_url_session_with_bare_counts_is_searchable(
     client.post(f"/api/v1/sessions/{session_id}/retailer", json={"retailer": "swiggy_instamart"})
     results = client.post(f"/api/v1/sessions/{session_id}/products/search").json()
     assert {item["ingredient_name"] for item in results} == {"tomato", "olive oil"}
+
+
+def test_api_steps_run_through_the_audited_harness(client: TestClient) -> None:
+    from recipe_to_basket.persistence.models import ShoppingSessionRow, ToolInvocationRow
+
+    recipe = Recipe(
+        title="Curry",
+        servings=2,
+        ingredients=[Ingredient(name="coconut milk", quantity=Decimal(400), unit="ml")],
+        instructions=["Cook"],
+    )
+    with next(app.dependency_overrides[get_db]()) as db:
+        db.add(
+            ShoppingSessionRow(
+                id="audit-1", state="INGREDIENTS_CONFIRMED", recipe=recipe.model_dump(mode="json")
+            )
+        )
+        db.commit()
+    client.post("/api/v1/sessions/audit-1/pantry/check")
+    client.post("/api/v1/sessions/audit-1/retailer", json={"retailer": "swiggy_instamart"})
+    client.post("/api/v1/sessions/audit-1/products/search")
+    with next(app.dependency_overrides[get_db]()) as db:
+        names = [
+            row.tool_name
+            for row in db.query(ToolInvocationRow)
+            .filter_by(session_id="audit-1")
+            .order_by(ToolInvocationRow.id)
+        ]
+    assert names == [
+        "calculate_missing_ingredients",
+        "calculate_missing_ingredients",
+        "retailer_search_products",
+    ]
+
+
+def test_harness_refuses_retailer_tools_outside_their_stage() -> None:
+    import asyncio
+
+    from recipe_to_basket.agent.tools import ToolDeniedError, build_registry
+    from recipe_to_basket.agent.workflow import WorkflowState
+    from recipe_to_basket.domain.products import Retailer
+    from recipe_to_basket.integrations.retailers import retailer_adapter
+
+    registry = build_registry(retailer_adapter(Retailer.ZEPTO))
+    assert "retailer_checkout" not in registry.allowed_names(WorkflowState.CART_VERIFIED)
+    assert registry.allowed_names(WorkflowState.ORDER_SUBMITTED) == {
+        "retailer_get_cart",
+        "retailer_checkout",
+        "retailer_get_order_status",
+    }
+    assert "retailer_add_to_cart" not in registry.allowed_names(
+        WorkflowState.PRODUCTS_AWAITING_CONFIRMATION
+    )
+    with pytest.raises(ToolDeniedError):
+        asyncio.run(
+            registry.invoke(
+                "retailer_add_to_cart",
+                {"items": [], "approval_id": "x"},
+                WorkflowState.PRODUCTS_AWAITING_CONFIRMATION,
+            )
+        )

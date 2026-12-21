@@ -2,6 +2,7 @@ import asyncio
 import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from decimal import Decimal
 from time import perf_counter
 from typing import Any
 
@@ -15,7 +16,15 @@ from recipe_to_basket.domain.ingredients import (
     normalise_ingredient,
     scale_recipe,
 )
+from recipe_to_basket.domain.products import (
+    IngredientProductResults,
+    OrderResult,
+    ProductCandidate,
+    RetailerCart,
+    RetailerCartItem,
+)
 from recipe_to_basket.domain.recipes import Ingredient, Recipe
+from recipe_to_basket.integrations.retailers import RetailerAdapter
 
 
 class ToolDeniedError(Exception):
@@ -154,7 +163,145 @@ class MissingOutput(BaseModel):
     items: list[MissingIngredient]
 
 
-def build_registry() -> ToolRegistry:
+class SearchItem(BaseModel):
+    ingredient_name: str
+    missing_quantity: Decimal
+    unit: str
+
+
+class SearchInput(BaseModel):
+    items: list[SearchItem]
+
+
+class SearchOutput(BaseModel):
+    results: list[IngredientProductResults]
+
+
+class CartItemsInput(BaseModel):
+    items: list[RetailerCartItem]
+
+
+class AddToCartInput(CartItemsInput):
+    approval_id: str
+
+
+class GetCartInput(BaseModel):
+    cart_version: str
+    fallback: RetailerCart | None = None
+
+
+class CartLookup(BaseModel):
+    cart: RetailerCart | None
+
+
+class CheckoutInput(BaseModel):
+    cart: RetailerCart
+    approval_id: str
+    cart_version: str
+
+
+class OrderStatusInput(BaseModel):
+    approval_id: str
+
+
+class OrderLookup(BaseModel):
+    order: OrderResult | None
+
+
+# Stage permissions from docs/TECHNICAL_DESIGN.md ("Tool permission by stage").
+PANTRY_STATES = frozenset({WorkflowState.INGREDIENTS_CONFIRMED, WorkflowState.PANTRY_CHECKED})
+DISCOVERY_STATES = frozenset(
+    {WorkflowState.RETAILER_SELECTED, WorkflowState.PRODUCTS_AWAITING_CONFIRMATION}
+)
+CART_READ_STATES = frozenset(
+    {
+        WorkflowState.PRODUCTS_CONFIRMED,
+        WorkflowState.CART_UPDATED,
+        WorkflowState.CART_VERIFIED,
+        WorkflowState.AWAITING_ORDER_APPROVAL,
+        WorkflowState.ORDER_SUBMITTED,
+    }
+)
+
+
+def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -> None:
+    async def search(args: SearchInput) -> SearchOutput:
+        results = []
+        for item in args.items:
+            candidates: list[ProductCandidate] = await adapter.search_products(item.ingredient_name)
+            results.append(
+                IngredientProductResults(
+                    ingredient_name=item.ingredient_name,
+                    missing_quantity=item.missing_quantity,
+                    unit=item.unit,
+                    candidates=candidates,
+                )
+            )
+        return SearchOutput(results=results)
+
+    async def prepare_cart(args: CartItemsInput) -> RetailerCart:
+        return await adapter.create_cart(args.items)
+
+    async def add_to_cart(args: AddToCartInput) -> RetailerCart:
+        return await adapter.update_cart(args.items, args.approval_id)
+
+    async def get_cart(args: GetCartInput) -> CartLookup:
+        return CartLookup(cart=await adapter.get_cart(args.cart_version, args.fallback))
+
+    async def checkout(args: CheckoutInput) -> OrderResult:
+        return await adapter.checkout(args.cart, args.approval_id, args.cart_version)
+
+    async def order_status(args: OrderStatusInput) -> OrderLookup:
+        return OrderLookup(order=await adapter.get_order_by_approval(args.approval_id))
+
+    registry.register(
+        ToolSpec("retailer_search_products", SearchInput, SearchOutput, DISCOVERY_STATES, search)
+    )
+    # Prices the selected products without touching the retailer cart.
+    registry.register(
+        ToolSpec(
+            "retailer_prepare_cart",
+            CartItemsInput,
+            RetailerCart,
+            frozenset({WorkflowState.PRODUCTS_AWAITING_CONFIRMATION}),
+            prepare_cart,
+        )
+    )
+    # Side effect: only after the user approved the exact products and quantities.
+    registry.register(
+        ToolSpec(
+            "retailer_add_to_cart",
+            AddToCartInput,
+            RetailerCart,
+            frozenset({WorkflowState.PRODUCTS_CONFIRMED}),
+            add_to_cart,
+        )
+    )
+    registry.register(
+        ToolSpec("retailer_get_cart", GetCartInput, CartLookup, CART_READ_STATES, get_cart)
+    )
+    # Side effect: only once a fresh order approval moved the session to ORDER_SUBMITTED.
+    registry.register(
+        ToolSpec(
+            "retailer_checkout",
+            CheckoutInput,
+            OrderResult,
+            frozenset({WorkflowState.ORDER_SUBMITTED}),
+            checkout,
+        )
+    )
+    registry.register(
+        ToolSpec(
+            "retailer_get_order_status",
+            OrderStatusInput,
+            OrderLookup,
+            frozenset({WorkflowState.ORDER_SUBMITTED}),
+            order_status,
+        )
+    )
+
+
+def build_registry(adapter: RetailerAdapter | None = None) -> ToolRegistry:
     registry = ToolRegistry()
     preparation = frozenset(
         {WorkflowState.RECIPE_READY, WorkflowState.INGREDIENTS_AWAITING_CONFIRMATION}
@@ -182,8 +329,10 @@ def build_registry() -> ToolRegistry:
             "calculate_missing_ingredients",
             MissingInput,
             MissingOutput,
-            frozenset({WorkflowState.INGREDIENTS_CONFIRMED, WorkflowState.PANTRY_CHECKED}),
+            PANTRY_STATES | DISCOVERY_STATES,
             lambda args: {"items": calculate_missing(args.ingredients, args.pantry)},
         )
     )
+    if adapter is not None:
+        _register_retailer_tools(registry, adapter)
     return registry
