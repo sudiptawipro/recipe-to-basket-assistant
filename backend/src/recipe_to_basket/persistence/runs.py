@@ -71,9 +71,15 @@ def store_run(recorder: Recorder, status: str) -> None:
 
 
 def stored_events(db: Session, session_id: str | None, limit: int = 2000) -> list[AgentEvent]:
-    query = select(AgentEventRow).order_by(AgentEventRow.ts_ms, AgentEventRow.seq).limit(limit)
+    """The newest ``limit`` events, oldest first."""
+    query = (
+        select(AgentEventRow)
+        .order_by(AgentEventRow.ts_ms.desc(), AgentEventRow.seq.desc())
+        .limit(limit)
+    )
     if session_id:
         query = query.where(AgentEventRow.session_id == session_id)
+    rows = list(db.scalars(query))[::-1]
     return [
         AgentEvent(
             id=row.id,
@@ -89,5 +95,5 @@ def stored_events(db: Session, session_id: str | None, limit: int = 2000) -> lis
             duration_ms=row.duration_ms,
             detail=row.detail or {},
         )
-        for row in db.scalars(query)
+        for row in rows
     ]

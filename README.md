@@ -100,6 +100,8 @@ npm run build
 
 In Chrome, open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the `extension/` directory. Click the extension toolbar icon to open the side panel. Rebuild after changing TypeScript files. `extension/dist/` is generated and ignored by Git.
 
+Press **Under the hood** in the side panel header to open the live internals view in a full tab. It follows the newest session by itself: each step you take in the side panel appears as a run, with its state changes, tool calls, the agent loop's model calls and tool requests, refusals and approvals, laid out in lanes (you, API, harness, model, shop). Click any event for its masked details. **Replay** plays a finished session again, which is handy for a recording. Set `AGENT_MODE=fixed` in `.env` to show the deterministic pipeline instead of the agent loop.
+
 `.env` is local only and ignored by Git. `GEMINI_API_KEY` is read by the backend's Gemini adapter. Put your key in your local `.env`; leave it blank in `.env.example`. The extension must never receive this key.
 
 ## Non-negotiable safety rules

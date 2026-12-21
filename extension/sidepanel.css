@@ -297,3 +297,7 @@ button[aria-busy="true"]::before {
 /* The agent's suggestion: marked, pre-selected, still the person's choice. */
 .candidate.picked { border-color: var(--accent); }
 .candidate small.agent-pick { color: var(--primary); font-weight: 600; }
+
+/* Opens the live internals view in a full tab. */
+.hood-link { margin-left: auto; flex: none; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); color: var(--primary); font-size: 13px; font-weight: 600; text-decoration: none; }
+.hood-link:hover { border-color: var(--muted); }
