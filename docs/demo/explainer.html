@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Recipe to basket explainer</title>
-<meta name="claude:search" content="A slide-by-slide explainer of a recipe-to-grocery-basket agent. Each slide pairs one step of the user journey with what the backend does, the agentic design idea behind it, and a real code snippet. Use the arrow keys or the step rail to move. Like a conference talk deck or an annotated system walkthrough.">
+<meta name="claude:search" content="A slide-by-slide explainer of a recipe-to-grocery-basket agent. Each slide pairs one step of the user journey with what the backend does, the agentic design idea behind it, and a real code snippet. It ends with a hand-off to a live demo and a live internals view. Use the arrow keys or the step rail to move. Like a conference talk deck or an annotated system walkthrough.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -120,7 +120,7 @@ th{color:var(--muted);font-weight:600;font-size:13.5px}
   <div class="wrap">
     <div class="kicker">The shape of the system</div>
     <h2>Routes drive a state machine; every outside call goes through one harness</h2>
-    <p class="lede">The model is used in one place, to turn text into a recipe. Everything that spends or changes something is ordinary code with a typed contract, a permitted state and an audit row.</p>
+    <p class="lede">The model does two jobs: it turns text into a recipe, and inside a bounded loop it asks the harness for read-only tools while finding products. Everything that spends or changes something is ordinary code with a typed contract, a permitted state and an audit row.</p>
     <div class="scroll" style="margin-top:18px">
     <svg class="diagram" viewBox="0 0 1200 430" style="min-width:820px" role="img" aria-label="Architecture diagram">
       <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
@@ -141,7 +141,7 @@ th{color:var(--muted);font-weight:600;font-size:13.5px}
       <rect class="ext" x="1030" y="310" width="160" height="100" rx="14"/>
       <text x="1046" y="346" font-weight="600">Swiggy</text><text x="1046" y="368" class="sub">mcp.swiggy.com/im</text><text x="1046" y="388" class="sub">your real account</text>
       <rect class="ext" x="250" y="20" width="200" height="90" rx="14"/>
-      <text x="268" y="56" font-weight="600">Gemini</text><text x="268" y="78" class="sub">Recipe text to a typed</text><text x="268" y="96" class="sub">schema, nothing else</text>
+      <text x="268" y="56" font-weight="600">Gemini</text><text x="268" y="78" class="sub">Recipe schema, and one</text><text x="268" y="96" class="sub">tool request per agent step</text>
       <rect class="node" x="250" y="310" width="200" height="100" rx="14"/>
       <text x="268" y="346" font-weight="600">Postgres 16</text><text x="268" y="368" class="sub">Sessions, pantry, matches,</text><text x="268" y="388" class="sub">tool_invocations audit</text>
       <path class="ln" d="M200 205H246" marker-end="url(#ah)"/>
@@ -154,6 +154,7 @@ th{color:var(--muted);font-weight:600;font-size:13.5px}
       <path class="lnhot" d="M990 360H1026" marker-end="url(#ah)"/>
       <path class="ln" d="M560 280C540 330 480 360 454 360" marker-end="url(#ah)"/>
       <path class="ln" d="M350 260V306" marker-end="url(#ah)"/>
+      <path class="lnhot" d="M500 180C470 170 470 110 454 96" marker-end="url(#ah)"/>
     </svg>
     </div>
   </div>
@@ -164,11 +165,11 @@ th{color:var(--muted);font-weight:600;font-size:13.5px}
     <div class="kicker">The rule the design follows</div>
     <h2>The model proposes, code decides, and you approve every write</h2>
     <div class="three">
-      <div class="box"><div class="big">1</div><h3>Model call</h3><p>Turning a dish name or a messy page into a recipe with quantities and units. This is the part that needs language understanding, and its output is checked against a schema before anything uses it.</p></div>
+      <div class="box"><div class="big">2</div><h3>Model jobs</h3><p>Turning a dish name into a recipe with quantities and units, and, in a bounded loop, choosing which searches to run and which product to suggest. Every reply is checked against a schema before anything uses it.</p></div>
       <div class="box"><div class="big">11</div><h3>Deterministic tools</h3><p>Scaling, unit conversion, pantry subtraction, product ranking, cart versions, approval hashes. Each one is a plain function you can unit test, wrapped as a tool with a schema.</p></div>
       <div class="box"><div class="big">4</div><h3>Human approvals</h3><p>Confirm the ingredients, approve the cart update, approve the order with its payment method, and pay on Swiggy's own page. Each approval covers one exact version of the thing approved.</p></div>
     </div>
-    <p class="lede" style="margin-top:22px">Agentic does not have to mean the model drives everything. Here it is a workflow agent: the person and the state machine choose the next step, and the tools do the work. The same registry and state checks would still hold if a model chose the tools.</p>
+    <p class="lede" style="margin-top:22px">Agentic does not have to mean the model drives everything. The person and the state machine choose the next step of the journey. Inside one step, product discovery, the model chooses the tools, but only from the read-only ones that step allows, and never the state.</p>
   </div>
 </section>
 
@@ -180,7 +181,7 @@ th{color:var(--muted);font-weight:600;font-size:13.5px}
     <div class="kicker">What to take away</div>
     <h2>Six habits that make an agent safe to hand a real account</h2>
     <div class="take">
-      <div class="box"><span class="n">1</span><div><h3>Keep the model at the edges</h3><p>Use it where language is the problem, then convert its output into a typed object and stop trusting it.</p></div></div>
+      <div class="box"><span class="n">1</span><div><h3>Keep the model on a short leash</h3><p>Use it where judgement is the problem. Offer it only read-only tools the state allows, and turn every reply into a typed object before trusting it.</p></div></div>
       <div class="box"><span class="n">2</span><div><h3>Give every write one door</h3><p>A tool that changes the world is allowed in exactly one state, and the route must earn that state.</p></div></div>
       <div class="box"><span class="n">3</span><div><h3>Bind approvals to content</h3><p>Hash what was shown. If the cart, total, address or payment changes, the old yes no longer applies.</p></div></div>
       <div class="box"><span class="n">4</span><div><h3>Read back from the source of truth</h3><p>The reply to a write is a claim. What the retailer holds afterwards is the fact you show and approve.</p></div></div>
@@ -201,7 +202,7 @@ th{color:var(--muted);font-weight:600;font-size:13.5px}
         <div class="box"><h3>Tokens live in memory</h3><p>Restarting the backend signs you out of Swiggy. Fine for one person on one laptop; a shared service would need encrypted, per-user token storage.</p></div>
       </div>
       <div>
-        <div class="box"><h3>Bounded calls are not bounded reasoning</h3><p>The harness caps tool calls and time per request. If a model chose the tools, product names and page text would become a prompt-injection path, and the state checks would be the last line, not the first.</p></div>
+        <div class="box"><h3>Bounded calls are not bounded reasoning</h3><p>The harness caps steps, tool calls and time. Product names from the shop now reach the model's prompt: only read-only tools are offered and picks must be real results, but a crafted name could still steer which product is suggested.</p></div>
         <div class="box"><h3>Ranking is shallow</h3><p>Candidates are ranked by word overlap, availability and pack fit. Regional names such as dhania for coriander will miss without a synonym list or embeddings.</p></div>
         <div class="box"><h3>Some retailer fields are guesses</h3><p>Swiggy's docs do not name the UPI polling interval fields, so the panel polls every 5 seconds for up to 5 minutes. Recorded shapes from a real run should replace the guesses.</p></div>
       </div>
@@ -213,15 +214,17 @@ th{color:var(--muted);font-weight:600;font-size:13.5px}
   <div class="wrap cover">
     <div>
       <div class="kicker">Next</div>
-      <h1>Now the live run</h1>
-      <p class="lede">Watch for the four gates: the ingredient confirmation, the warning about what the cart update replaces, the read-back with Swiggy's real bill, and the separate order approval with a payment method Swiggy offered.</p>
+      <h1>The live demo, then Under the hood</h1>
+      <p class="lede">First the side panel, end to end on a real Swiggy account. Watch for the gates: the ingredient confirmation, the agent's pre-selected picks, the warning about what the cart update replaces, the read-back with Swiggy's real bill, and the separate order approval.</p>
     </div>
     <div class="box">
-      <div class="label">The sequence the Postgres test checks in the audit table</div>
-      <div class="scroll"><table>
-        <thead><tr><th>Tool</th><th>Status</th></tr></thead>
-        <tbody id="audit"></tbody>
-      </table></div>
+      <div class="label">Then, in the Under the hood tab</div>
+      <ol class="flow">
+        <li><span>The Find products run carries an agent loop badge: each model call, the tool it asked for and its reason.</span></li>
+        <li><span>Refusals in clay, with the rule that stopped them, and any fallback to the fixed pipeline.</span></li>
+        <li><span>The workflow state moving down its path, with the tools each state allows lit and the writing tools marked.</span></li>
+        <li><span>Each approval with the version it bound, then Replay to play the whole session again.</span></li>
+      </ol>
     </div>
   </div>
 </section>
@@ -317,29 +320,50 @@ def transition(current: WorkflowState, target: WorkflowState) -> WorkflowState:
     expires_at=time.time() + int(token.get("expires_in", 432000)),
     client_id=tokens.client_id,
 )`},
-{t:"Search the live catalogue", gate:false,
- see:`<div class="meta">Ingredient 1 of 3 · need 200 ml</div><div class="row">Dabur Coconut Milk 200 ml · ₹85 · in stock</div><div class="row">Dabur Coconut Milk 400 ml · out of stock</div><span class="btn alt">Next</span>`,
- flow:[`The route calls ${tl("retailer_search_products")} through the harness: state check, 90 second timeout, call budget, audit row.`,
-   `The Swiggy adapter opens one MCP session and runs ${tl("search_products")} for every ingredient in it.`,
-   `Only variations with a SKU and variant id are kept, then ranked by name match, stock, pack fit and spend.`,
-   `${to("RETAILER_SELECTED","PRODUCTS_AWAITING_CONFIRMATION")}`],
- concept:["Tool calling over MCP, inside a bounded harness","Swiggy publishes its catalogue as MCP tools. Our own tools wrap them: each has a schema and the states it may run in, and the harness adds limits and a record, so no route can call Swiggy around it.","A frozen ToolSpec per tool; the registry checks state before invoking; the adapter speaks MCP."],
- fails:"word-overlap ranking misses regional names. A synonym list or embeddings would help.",
+{t:"The agent searches the shop", gate:false,
+ see:`<div class="meta">Ingredient 1 of 3 · need 200 ml</div><div class="row" style="border-color:var(--clay)">Dabur Coconut Milk 200 ml · ₹85 · in stock<br><span class="meta" style="color:var(--deep);font-weight:600">Agent's pick: in stock, one pack covers 200 ml</span></div><div class="row">Dabur Coconut Milk 400 ml · out of stock</div>`,
+ flow:[`${tl("Harness.run_agent")} offers the model only ${tl("model_names(state)")}: tools this state allows that are read-only. Here that is just ${tl("retailer_search_products")}.`,
+   `Each step the model replies with one ${tl("AgentStep")}: a short reason, a tool name and JSON arguments.`,
+   `The harness checks the arguments against the tool's schema, then runs it through ${tl("Harness.call")}: state check, call budget, timeout, audit.`,
+   `It may search a simpler name in ${tl("query")}, then calls ${tl("finish")} with a pick per ingredient. At most 4 steps. ${to("RETAILER_SELECTED","PRODUCTS_AWAITING_CONFIRMATION")}`],
+ concept:["A bounded agent loop","The model is good at judgement: which name to search, which pack fits. The harness keeps what it can touch small: only read-only tools, a schema per request, a step limit and a budget, so a bad step costs a retry, not a purchase.","Model-requested tool calls, validated and run by the same harness the routes use."],
+ fails:"the model can pick poorly. Its pick is only pre-selected; you still confirm every product.",
  file:"backend/src/recipe_to_basket/agent/tools.py",
- snip:`registry.register(
-    ToolSpec(
-        "retailer_search_products",
-        SearchInput,
-        SearchOutput,
-        DISCOVERY_STATES,
-        search,
-        timeout_seconds=90,
+ snip:`def model_names(self, state: WorkflowState) -> list[str]:
+    """Tools the model may request now: allowed in this state, read-only, opted in."""
+    return sorted(
+        name
+        for name, tool in self._tools.items()
+        if state in tool.allowed_states and tool.model_callable and not tool.writes
     )
-)
 
-# in ToolRegistry.invoke
-if state not in tool.allowed_states:
-    raise ToolDeniedError(f"Tool is unavailable in state {state}")`},
+class AgentStep(BaseModel):
+    """The one shape the model must reply in: which tool, with which arguments, and why."""
+
+    thought: str
+    tool: str
+    arguments_json: str`},
+{t:"The harness says no", gate:false,
+ see:`<div class="row">Model asks for retailer_checkout: "Just buy it"</div><div class="warn">Refused: In RETAILER_SELECTED the model may only call retailer_search_products, finish</div><div class="row meta">Next step, the model is told why and searches instead</div>`,
+ flow:[`A tool that is not offered is refused with the rule, and never runs. The refusal goes into the next prompt.`,
+   `Arguments that do not fit the tool's schema are refused before any call.`,
+   `A pick that names a product the search did not return is dropped, so an invented product is never shown.`,
+   `If the model fails, replies badly or runs out of steps, the fixed pipeline fills in and a ${tl("fallback")} event says why.`],
+ concept:["The model asks; the harness decides","Prompt wording is not a permission system. The backend checks every request against code it controls, so the worst a confused or manipulated model can do here is waste a step.","Refusals are typed events with the rule that stopped them, shown live."],
+ fails:"product names from the shop reach the model's prompt. A crafted name could still steer which product is suggested.",
+ file:"backend/src/recipe_to_basket/agent/tools.py",
+ snip:`if request.tool not in offered:
+    allowed = ", ".join([*offered, "finish"])
+    events.emit(
+        "tool_refused",
+        "harness",
+        request.tool,
+        status="not_offered",
+        state=state.value,
+        detail={"rule": f"In {state.value} the model may only call {allowed}"},
+    )
+    history.append(f"{step}. {request.tool} was refused: it is not offered now.")
+    continue`},
 {t:"Review what the cart update will do", gate:false,
  see:`<div class="warn">Your Swiggy cart already has 1 x Old Chips. Approving replaces the whole cart.</div><div class="row">2 x Dabur Coconut Milk 200 ml</div><div class="sum"><span>Estimated</span><b>₹170</b></div>`,
  flow:[`${tl("retailer_prepare_cart")} is allowed only while products await confirmation.`,
@@ -439,20 +463,20 @@ for order in data.get("orders", []) or []:
     if payment_ref.get("transaction_id"):
         arguments["transactionId"] = payment_ref["transaction_id"]
     confirmed = await self.client.call_tool("confirm_order", arguments)`},
-{t:"Read the audit trail", gate:false,
- see:`<div class="meta">You never see this screen. That is the point: it exists for when something goes wrong.</div><div class="row" style="margin-top:8px;font-family:var(--mono);font-size:13px">retailer_checkout · succeeded · 812 ms</div><div class="meta">example row</div>`,
- flow:[`Every harness call, successful or not, writes one row to ${tl("tool_invocations")}.`,
-   `The row holds the tool name, status, duration and error type. No arguments, results or personal data.`,
-   `On Postgres the row is committed through its own session, so a failed call is kept even when the request rolls back.`],
- concept:["Outcomes you can account for","When an agent acts for someone, you need to answer what it did and when, without storing what it saw. A thin, always-written log is enough to reconstruct a run.","An audit sink the harness calls on every tool event."],
- fails:"without arguments you cannot replay a call. That is a privacy trade-off, made on purpose.",
- file:"backend/src/recipe_to_basket/persistence/audit.py",
- snip:`try:
-    with Session(bind=bind) as audit_db:
-        audit_db.add(row)
-        audit_db.commit()
-except SQLAlchemyError as error:  # the audit must never break the request
-    logger.error("Tool audit write failed (%s)", type(error).__name__)`}
+{t:"Watch it all, live", gate:false,
+ see:`<div class="row" style="font-family:var(--mono);font-size:13px">Find products · succeeded · agent loop</div><div class="row">Model asks for retailer_search_products: "Search the shop for coconut milk"</div><div class="row meta">retailer_search_products · succeeded · 1.8 s</div>`,
+ flow:[`Every side panel step is a run in ${tl("agent_runs")}. Tool calls, model calls, agent steps, refusals, state changes and approvals are typed events.`,
+   `Each event is masked first: addresses, phone numbers, tokens and payment references never leave the backend.`,
+   `Events stream live over Server-Sent Events to the Under the hood tab, and are stored with the run for replay.`,
+   `Approvals are also kept in ${tl("approval_events")} with the exact version approved.`],
+ concept:["Observability you can show","When an agent acts for someone, you need to answer what it did, why and under which rule, without storing what it saw. Typed, masked events make that a screen, not a log search.","A per-request recorder in a context variable, fed by the harness, a state listener and the approval gates."],
+ fails:"masking works on known field names and long digit runs. A new field with personal data needs adding to the list.",
+ file:"backend/src/recipe_to_basket/agent/events.py",
+ snip:`def emit(kind: EventKind, lane: Lane, name: str, **fields: Any) -> None:
+    """Emit on the current run, if there is one. Code outside a run records nothing."""
+    recorder = _current.get()
+    if recorder is not None:
+        recorder.emit(kind, lane, name, **fields)`}
 ];
 
 const journey = document.getElementById("journey");
@@ -484,15 +508,13 @@ stopsSvg.innerHTML = steps.map((s, i) => {
     <circle cx="${x}" cy="140" r="${s.gate ? 11 : 8}" fill="${s.gate ? "var(--clay)" : "var(--card)"}" stroke="var(--clay)" stroke-width="2.5"/>
     <text x="${x}" y="${up ? 60 : 228}" text-anchor="middle" font-size="12.5">${i + 1}</text>`;
 }).join("") + steps.map((s, i) => {
-  const short = ["Dish","Confirm","Pantry","Connect","Search","Preview","Cart","Verify","Approve","Checkout","Pay","Audit"][i];
+  const short = ["Dish","Confirm","Pantry","Connect","Agent","Refuse","Preview","Cart","Verify","Approve","Checkout","Pay","Watch"][i];
   const x = 20 + i * (600 / (steps.length - 1));
   return `<text x="${x}" y="${i % 2 === 0 ? 42 : 246}" text-anchor="middle" font-size="12" class="sub">${short}</text>`;
 }).join("") + `<text x="20" y="320" font-size="15">Recipe to a typed list, checked by you</text>
-  <text x="20" y="344" font-size="15">Live search, preview, write, read back</text>
+  <text x="20" y="344" font-size="15">An agent searches; the harness says what it may call</text>
   <text x="20" y="368" font-size="15">One order, looked up if the reply is lost</text>`;
 
-const audit = ["calculate_missing_ingredients","retailer_search_products","retailer_prepare_cart","retailer_prepare_cart","retailer_add_to_cart","retailer_get_cart","retailer_get_cart","retailer_get_payment_options","retailer_checkout"];
-document.getElementById("audit").innerHTML = audit.map(n => `<tr><td><span class="tool">${n}</span></td><td>succeeded</td></tr>`).join("");
 
 const deck = document.getElementById("deck");
 const slides = [...deck.querySelectorAll(".slide")];
