@@ -1,18 +1,24 @@
+import asyncio
 import hashlib
 import hmac
+import json
 import logging
+import re
 import secrets
+import time
 from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, event, func, select
+from sqlalchemy.orm import Session, object_session
+from starlette.concurrency import run_in_threadpool
 
+from recipe_to_basket.agent import events
 from recipe_to_basket.agent.tools import Harness, ToolDeniedError, ToolLimitError, build_registry
 from recipe_to_basket.agent.workflow import WorkflowState, transition
 from recipe_to_basket.domain.ingredients import (
@@ -42,7 +48,14 @@ from recipe_to_basket.integrations.swiggy_adapter import SwiggyInstamartAdapter
 from recipe_to_basket.integrations.swiggy_mcp import SwiggyError, swiggy_mcp
 from recipe_to_basket.persistence.audit import make_tool_audit_sink
 from recipe_to_basket.persistence.database import get_db
-from recipe_to_basket.persistence.models import PantryItemRow, ProductMatchRow, ShoppingSessionRow
+from recipe_to_basket.persistence.models import (
+    AgentRunRow,
+    ApprovalEventRow,
+    PantryItemRow,
+    ProductMatchRow,
+    ShoppingSessionRow,
+)
+from recipe_to_basket.persistence.runs import store_run, stored_events
 from recipe_to_basket.services.recipe_extraction import extract_recipe, parse_ingredient_text
 
 app = FastAPI(title="Recipe-to-Basket Assistant API", version="0.1.0")
@@ -53,6 +66,135 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type"],
 )
+# ---- runs: one user action, recorded for the live internals view ---------------------------
+
+_RUN_LABELS = [
+    ("POST", r"^/api/v1/sessions$", "Create recipe"),
+    ("POST", r"/recipe/confirm$", "Confirm ingredients"),
+    ("POST", r"/pantry/check$", "Check pantry"),
+    ("GET", r"/ingredients/missing$", "Work out what to buy"),
+    ("POST", r"/retailer$", "Choose retailer"),
+    ("POST", r"/products/search$", "Find products"),
+    ("POST", r"/cart/preview$", "Preview cart"),
+    ("POST", r"/cart/approve$", "Update cart"),
+    ("GET", r"/sessions/[^/]+/cart$", "Verify cart"),
+    ("GET", r"/payment-options$", "Load payment options"),
+    ("POST", r"/order/approve$", "Place order"),
+    ("POST", r"/payment/status$", "Check payment"),
+]
+_SESSION_IN_PATH = re.compile(r"^/api/v1/sessions/([^/]+)")
+
+
+def _run_label(method: str, path: str) -> tuple[str | None, str | None]:
+    for verb, pattern, label in _RUN_LABELS:
+        if method == verb and re.search(pattern, path):
+            match = _SESSION_IN_PATH.match(path)
+            return label, match.group(1) if match else None
+    return None, None
+
+
+class RunMiddleware:
+    """Turns each user action into a run: its events stream live and are stored at the end."""
+
+    def __init__(self, app) -> None:
+        self.inner = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.inner(scope, receive, send)
+            return
+        label, session_id = _run_label(scope["method"], scope["path"])
+        if label is None:
+            await self.inner(scope, receive, send)
+            return
+        recorder = events.Recorder(label, session_id)
+        token = events.start(recorder)
+        started = time.perf_counter()
+        recorder.emit(
+            "run_start", "user", label, detail={"request": f"{scope['method']} {scope['path']}"}
+        )
+        status_code = 500
+
+        async def watch(message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+            await send(message)
+
+        try:
+            await self.inner(scope, receive, watch)
+        finally:
+            outcome = (
+                "succeeded" if status_code < 300 else "refused" if status_code < 500 else "failed"
+            )
+            recorder.emit(
+                "run_end",
+                "api",
+                label,
+                status=outcome,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+                detail={
+                    "http_status": status_code,
+                    "tool_calls": recorder.tool_calls,
+                    "model_calls": recorder.model_calls,
+                },
+            )
+            events.stop(token)
+            await run_in_threadpool(store_run, recorder, outcome)
+
+
+app.add_middleware(RunMiddleware)
+
+
+@event.listens_for(Session, "after_attach")
+def _remember_bind(db: Session, instance) -> None:
+    run = events.current()
+    if run is None:
+        return
+    if run.bind is None:
+        run.bind = db.get_bind()
+    if isinstance(instance, ShoppingSessionRow) and instance.id:
+        run.adopt_session(instance.id)
+
+
+@event.listens_for(ShoppingSessionRow.state, "set")
+def _state_changed(target: ShoppingSessionRow, value, oldvalue, initiator) -> None:
+    run = events.current()
+    if run is None or value == oldvalue:
+        return
+    if target.id:
+        run.adopt_session(target.id)
+    db = object_session(target)
+    if db is not None and run.bind is None:
+        run.bind = db.get_bind()
+    previous = oldvalue if isinstance(oldvalue, str) else None
+    run.emit(
+        "state_change",
+        "api",
+        f"{previous or 'new'} to {value}",
+        state=value,
+        detail={"from": previous, "to": value},
+    )
+
+
+def _record_approval(
+    db: Session, session_id: str, action: str, version: str | None, detail: dict
+) -> None:
+    """Store an approval at a gate, bound to the version the user saw, and show it live."""
+    run = events.current()
+    db.add(
+        ApprovalEventRow(
+            session_id=session_id,
+            run_id=run.run_id if run else None,
+            action=action,
+            version=version,
+        )
+    )
+    events.emit(
+        "approval", "user", action, status="approved", detail={"version": version, **detail}
+    )
+
+
 LOCAL_USER_ID = "local-user"
 _APPROVAL_HASH_KEY = secrets.token_bytes(32)
 MAX_TOOL_CALLS_PER_REQUEST = 8
@@ -260,6 +402,13 @@ async def confirm_recipe(
             status_code=409, detail="Recipe cannot be confirmed in the current workflow state"
         ) from error
     row.recipe = confirmed_recipe.model_dump(mode="json")
+    _record_approval(
+        db,
+        row.id,
+        "ingredients_confirmed",
+        hashlib.sha256(json.dumps(row.recipe, sort_keys=True).encode()).hexdigest()[:16],
+        {"ingredients": len(confirmed_recipe.ingredients)},
+    )
     db.commit()
     return RecipeSession(session_id=row.id, state=row.state, recipe=confirmed_recipe)
 
@@ -663,6 +812,16 @@ async def approve_cart(
     ).value
     session.cart_snapshot = cart.model_dump(mode="json")
     session.cart_version = cart.cart_version
+    _record_approval(
+        db,
+        session.id,
+        "cart_update_approved",
+        cart.cart_version,
+        {
+            "items": [f"{item.quantity} x {item.product.display_name}" for item in cart.items],
+            "estimated_amount": str(cart.payable_amount),
+        },
+    )
     db.commit()
     try:
         cart = await harness.call(
@@ -810,6 +969,17 @@ async def approve_order(
     session.state = transition(
         WorkflowState.CART_VERIFIED, WorkflowState.AWAITING_ORDER_APPROVAL
     ).value
+    _record_approval(
+        db,
+        session.id,
+        "order_approved",
+        request.cart_version,
+        {
+            "amount": str(request.payable_amount),
+            "payment_method": payment.label,
+            "delivery_address": request.delivery_address,
+        },
+    )
     session.state = transition(
         WorkflowState.AWAITING_ORDER_APPROVAL, WorkflowState.ORDER_SUBMITTED
     ).value
@@ -955,4 +1125,124 @@ def get_order_status(order_id: str, db: Session = Depends(get_db)) -> OrderRespo
         status=session.order_status or "UNKNOWN",
         retailer=Retailer(session.selected_retailer),
         delivery_status="PLACED",
+    )
+
+
+# ---- the live internals view ------------------------------------------------------------------
+
+
+class InternalsSession(BaseModel):
+    session_id: str
+    title: str
+    state: str
+    retailer: str | None
+    runs: int
+    created_at: str
+
+
+@app.get("/api/v1/internals/sessions", response_model=list[InternalsSession], tags=["internals"])
+async def internals_sessions(db: Session = Depends(get_db)) -> list[InternalsSession]:
+    """The most recent sessions, newest first, so the view can follow the one in use."""
+    counts = dict(
+        db.execute(
+            select(AgentRunRow.session_id, func.count()).group_by(AgentRunRow.session_id)
+        ).all()
+    )
+    rows = db.scalars(
+        select(ShoppingSessionRow).order_by(ShoppingSessionRow.created_at.desc()).limit(20)
+    ).all()
+    return [
+        InternalsSession(
+            session_id=row.id,
+            title=str((row.recipe or {}).get("title") or "Untitled recipe")[:120],
+            state=row.state,
+            retailer=row.selected_retailer,
+            runs=counts.get(row.id, 0),
+            created_at=row.created_at.isoformat() if row.created_at else "",
+        )
+        for row in rows
+    ]
+
+
+class ToolView(BaseModel):
+    name: str
+    allowed_now: bool
+    allowed_states: list[str]
+    writes: bool
+
+
+@app.get("/api/v1/internals/tools", response_model=list[ToolView], tags=["internals"])
+async def internals_tools(session_id: str, db: Session = Depends(get_db)) -> list[ToolView]:
+    """Every registered tool, and whether the session's current state allows it."""
+    session = db.get(ShoppingSessionRow, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    registry = build_registry(retailer_adapter(Retailer.ZEPTO))  # names and rules only
+    state = WorkflowState(session.state)
+    return [
+        ToolView(
+            name=spec.name,
+            allowed_now=state in spec.allowed_states,
+            allowed_states=sorted(item.value for item in spec.allowed_states),
+            writes=spec.writes,
+        )
+        for spec in registry.specs()
+    ]
+
+
+def _merged_backlog(db: Session, session_id: str | None) -> list[events.AgentEvent]:
+    merged = {item.id: item for item in stored_events(db, session_id)}
+    for item in events.hub.recent(session_id):
+        merged.setdefault(item.id, item)
+    return sorted(merged.values(), key=lambda item: (item.ts_ms, item.run_id, item.seq))
+
+
+@app.get("/api/v1/internals/events", response_model=list[events.AgentEvent], tags=["internals"])
+async def internals_events(
+    session_id: str | None = None, db: Session = Depends(get_db)
+) -> list[events.AgentEvent]:
+    """Stored and recent events, oldest first: the replay of a session."""
+    return _merged_backlog(db, session_id)
+
+
+def _sse(item: events.AgentEvent) -> str:
+    return f"id: {item.id}\nevent: agent\ndata: {item.model_dump_json()}\n\n"
+
+
+@app.get("/api/v1/internals/stream", tags=["internals"])
+async def internals_stream(
+    request: Request,
+    session_id: str | None = None,
+    follow: bool = True,
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """Server-Sent Events: the backlog first, then each new event as it happens."""
+    queue = events.hub.subscribe(session_id) if follow else None
+    backlog = _merged_backlog(db, session_id)
+
+    async def body():
+        seen = {item.id for item in backlog}
+        try:
+            for item in backlog:
+                yield _sse(item)
+            yield "event: ready\ndata: {}\n\n"
+            if queue is None:
+                return
+            while not await request.is_disconnected():
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=15)
+                except TimeoutError:
+                    yield ": keep-alive\n\n"
+                    continue
+                if item.id not in seen:
+                    seen.add(item.id)
+                    yield _sse(item)
+        finally:
+            if queue is not None:
+                events.hub.unsubscribe(session_id, queue)
+
+    return StreamingResponse(
+        body(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
