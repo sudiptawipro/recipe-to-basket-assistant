@@ -163,6 +163,7 @@ def test_full_flow_on_postgres(pg_client: TestClient) -> None:
         ("retailer_add_to_cart", "succeeded"),
         ("retailer_get_cart", "succeeded"),  # read-back
         ("retailer_get_cart", "succeeded"),  # re-read before checkout
+        ("retailer_get_payment_options", "succeeded"),  # the chosen method is still offered
         ("retailer_checkout", "succeeded"),
         ("retailer_get_cart", "failed"),
     ]

@@ -5,8 +5,14 @@ type Missing = { name: string; required_quantity: string | null; pantry_quantity
 type PantryItem = { id: number; name: string; quantity: string; unit: string | null };
 type Candidate = { retailer: string; retailer_product_id: string; retailer_variant_id?: string | null; ingredient_name: string; display_name: string; brand: string | null; pack_quantity: string; pack_unit: string; available: boolean; confidence: string; reason: string; unit_price: string; recommended_quantity?: number | null; estimated_total?: string | null };
 type ProductResults = { ingredient_name: string; missing_quantity: string; unit: string; candidates: Candidate[] };
-type Cart = { retailer: string; items: { product: Candidate; quantity: number; line_total: string }[]; payable_amount: string; cart_version: string };
-type Order = { order_id: string; status: string; retailer: string; delivery_status: string };
+type Cart = {
+  retailer: string; items: { product: Candidate; quantity: number; line_total: string }[]; payable_amount: string; cart_version: string;
+  live?: boolean; estimated?: boolean; bill_lines?: { label: string; value: string }[]; notices?: string[]; replaces?: string[]; address_id?: string | null; address_label?: string | null;
+};
+type PaymentOption = { key: string; label: string; method: string; intent_app: string | null; qr: boolean; note: string | null };
+type PendingPayment = { paas_id: string; transaction_id: string | null; upi_intent_url: string | null; bridge_url: string | null; is_qr: boolean; poll_interval_seconds: number; max_poll_seconds: number };
+type Order = { order_id: string; status: string; retailer: string; delivery_status: string; payment?: PendingPayment | null; message?: string | null };
+type PaymentStatus = { order_id: string; status: string; terminal: boolean; message: string | null };
 
 const api = "http://127.0.0.1:8000";
 const form = document.querySelector<HTMLFormElement>("#start-form")!;
@@ -51,9 +57,20 @@ function jsonBody(value: unknown): RequestInit {
   return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) };
 }
 
+const isLive = (): boolean => (document.querySelector<HTMLSelectElement>("#retailer")!).value === "swiggy_instamart";
+
+function paragraph(text: string, className?: string): HTMLParagraphElement {
+  const element = document.createElement("p"); element.textContent = text; if (className) element.className = className; return element;
+}
+
 function renderCart(target: HTMLElement, cart: Cart): void {
   target.replaceChildren();
-  const heading = document.createElement("h3"); heading.textContent = "Exact cart contents"; target.append(heading);
+  const heading = document.createElement("h3");
+  heading.textContent = cart.live ? (cart.estimated ? "Your Swiggy cart after the update" : "Your Swiggy cart now") : "Exact cart contents";
+  target.append(heading);
+  if (cart.replaces && cart.replaces.length) {
+    target.append(paragraph(`Your Swiggy cart already has ${cart.replaces.join(", ")}. Approving replaces the whole cart with the items below.`, "warning"));
+  }
   const list = document.createElement("ul");
   for (const item of cart.items) {
     const row = document.createElement("li");
@@ -61,7 +78,18 @@ function renderCart(target: HTMLElement, cart: Cart): void {
     list.append(row);
   }
   target.append(list);
-  const total = document.createElement("p"); total.textContent = `Payable amount: ${money(cart.payable_amount)}`; target.append(total);
+  if (cart.bill_lines && cart.bill_lines.length) {
+    const bill = document.createElement("dl"); bill.className = "bill";
+    for (const line of cart.bill_lines) {
+      const term = document.createElement("dt"); term.textContent = line.label;
+      const value = document.createElement("dd"); value.textContent = line.value;
+      bill.append(term, value);
+    }
+    target.append(bill);
+  }
+  target.append(paragraph(`${cart.estimated ? "Estimated payable amount" : "Payable amount"}: ${money(cart.payable_amount)}`, "total"));
+  if (cart.address_label) target.append(paragraph(`Delivering to: ${cart.address_label}`));
+  for (const notice of cart.notices ?? []) target.append(paragraph(notice, "warning"));
 }
 
 function showRecipe(recipe: Recipe): void {
@@ -238,7 +266,6 @@ document.querySelector<HTMLButtonElement>("#search-products")!.addEventListener(
   activeProductIndex = 0;
   document.querySelector<HTMLElement>("#cart-preview")!.hidden = true;
   document.querySelector<HTMLButtonElement>("#approve-cart")!.hidden = true;
-  document.querySelector<HTMLElement>("#live-search-note")!.hidden = true;
   try {
     const retailer = (document.querySelector<HTMLSelectElement>("#retailer")!).value;
     await apiRequest(`/api/v1/sessions/${sessionId}/retailer`, jsonBody({ retailer }));
@@ -260,11 +287,10 @@ function renderProductGroup(): void {
     pager.hidden = true; preview.hidden = true; return;
   }
   const item = productGroups[activeProductIndex];
-  const liveSwiggy = (document.querySelector<HTMLSelectElement>("#retailer")!).value === "swiggy_instamart";
   const group = document.createElement("fieldset");
   const legend = document.createElement("legend"); legend.textContent = `${item.ingredient_name} · need ${item.missing_quantity} ${item.unit}`; group.append(legend);
   if (item.candidates.length === 0) {
-    const unavailable = document.createElement("p"); unavailable.textContent = "No mock catalogue candidates found for this ingredient."; unavailable.className = "warning"; group.append(unavailable);
+    const unavailable = document.createElement("p"); unavailable.textContent = isLive() ? "Swiggy found no products for this ingredient here. You can skip it." : "No mock catalogue candidates found for this ingredient."; unavailable.className = "warning"; group.append(unavailable);
   }
   for (const candidate of item.candidates) {
     const label = document.createElement("label"); label.className = "candidate";
@@ -285,8 +311,7 @@ function renderProductGroup(): void {
   document.querySelector<HTMLElement>("#product-position")!.textContent = `Ingredient ${activeProductIndex + 1} of ${productGroups.length}`;
   document.querySelector<HTMLButtonElement>("#product-prev")!.disabled = activeProductIndex === 0;
   document.querySelector<HTMLButtonElement>("#product-next")!.hidden = activeProductIndex === productGroups.length - 1;
-  preview.hidden = liveSwiggy || activeProductIndex !== productGroups.length - 1;
-  document.querySelector<HTMLElement>("#live-search-note")!.hidden = !liveSwiggy || activeProductIndex !== productGroups.length - 1;
+  preview.hidden = activeProductIndex !== productGroups.length - 1;
 }
 
 document.querySelector<HTMLButtonElement>("#product-prev")!.addEventListener("click", () => { activeProductIndex--; renderProductGroup(); });
@@ -313,7 +338,7 @@ document.querySelector<HTMLSelectElement>("#retailer")!.addEventListener("change
   const swiggy = (event.currentTarget as HTMLSelectElement).value === "swiggy_instamart";
   document.querySelector<HTMLElement>("#swiggy-connect-panel")!.hidden = !swiggy;
   document.querySelector<HTMLElement>("#retailer-mode")!.textContent = swiggy
-    ? "Swiggy product search uses live catalogue data. No cart is changed here."
+    ? "Swiggy uses your real account. Nothing in your Swiggy cart or orders changes until you approve that step."
     : "Zepto catalogue, cart and order remain mock-only.";
 });
 
@@ -329,7 +354,9 @@ document.querySelector<HTMLButtonElement>("#preview-cart")!.addEventListener("cl
     currentCart = await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart/preview`, jsonBody({ selections: cartSelections }));
     renderCart(message, currentCart);
     message.hidden = false;
-    (document.querySelector<HTMLButtonElement>("#approve-cart")!).hidden = false;
+    const approve = document.querySelector<HTMLButtonElement>("#approve-cart")!;
+    approve.textContent = currentCart.live ? "Update my Swiggy cart" : "Approve mock cart update";
+    approve.hidden = false;
   } catch (error) { message.hidden = false; message.textContent = error instanceof Error ? error.message : "Could not prepare cart review."; }
 });
 
@@ -344,19 +371,44 @@ document.querySelector<HTMLButtonElement>("#approve-cart")!.addEventListener("cl
     await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart/approve`, jsonBody({ selections: cartSelections, approved: true }));
     currentCart = await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart`);
     renderCart(status, currentCart);
-    const heading = document.createElement("p"); heading.textContent = "Mock cart read-back verified."; status.prepend(heading);
+    status.prepend(paragraph(currentCart.live ? "Read back from your Swiggy cart. Check it before you approve the order." : "Mock cart read-back verified."));
     status.hidden = false;
-    (document.querySelector<HTMLElement>("#order-approval-panel")!).hidden = false;
     (document.querySelector<HTMLButtonElement>("#approve-cart")!).disabled = true;
     for (const input of Array.from(document.querySelectorAll<HTMLInputElement>("#product-results input"))) input.disabled = true;
-    updateOrderApprovalButton();
-  } catch (error) { status.hidden = false; status.textContent = error instanceof Error ? error.message : "Mock cart update failed."; }
+    await showOrderApproval(currentCart);
+  } catch (error) { status.hidden = false; status.textContent = error instanceof Error ? error.message : "Cart update failed."; }
 });
+
+async function showOrderApproval(cart: Cart): Promise<void> {
+  const live = Boolean(cart.live);
+  const select = document.querySelector<HTMLSelectElement>("#payment-method")!;
+  const note = document.querySelector<HTMLElement>("#payment-note")!;
+  const address = document.querySelector<HTMLTextAreaElement>("#address")!;
+  document.querySelector<HTMLElement>("#payment-label")!.textContent = live ? "Pay with (options Swiggy offers right now)" : "Mock payment method";
+  document.querySelector<HTMLElement>("#order-approval-text")!.textContent = live
+    ? "I approve this exact Swiggy cart, amount, address and payment method. This places a real order."
+    : "I approve this exact mock cart, amount, address and payment method";
+  (document.querySelector<HTMLButtonElement>("#approve-order")!).textContent = live ? "Place order on Swiggy" : "Approve mock order";
+  if (live && cart.address_label && !address.value.trim()) address.value = cart.address_label;
+  select.replaceChildren();
+  try {
+    const options = await apiRequest<PaymentOption[]>(`/api/v1/sessions/${sessionId}/payment-options`);
+    for (const option of options) {
+      const element = document.createElement("option"); element.value = option.key; element.textContent = option.label; element.title = option.note ?? ""; select.append(element);
+    }
+    note.textContent = live
+      ? (options.length ? "No card or UPI details are entered here. UPI opens Swiggy's own payment page." : "Swiggy offered no payment method for this cart.")
+      : "Checkout is simulated. No payment details are collected and no retailer order is placed.";
+  } catch (error) { note.textContent = error instanceof Error ? error.message : "Could not load payment options."; }
+  (document.querySelector<HTMLElement>("#order-approval-panel")!).hidden = false;
+  updateOrderApprovalButton();
+}
 
 function updateOrderApprovalButton(): void {
   const approved = (document.querySelector<HTMLInputElement>("#order-approval")!).checked;
   const address = (document.querySelector<HTMLTextAreaElement>("#address")!).value.trim();
-  (document.querySelector<HTMLButtonElement>("#approve-order")!).disabled = !currentCart || !approved || address.length < 8;
+  const payment = (document.querySelector<HTMLSelectElement>("#payment-method")!).value;
+  (document.querySelector<HTMLButtonElement>("#approve-order")!).disabled = !currentCart || !approved || !payment || address.length < 8;
 }
 
 document.querySelector<HTMLInputElement>("#order-approval")!.addEventListener("change", updateOrderApprovalButton);
@@ -364,16 +416,67 @@ document.querySelector<HTMLTextAreaElement>("#address")!.addEventListener("input
 document.querySelector<HTMLSelectElement>("#payment-method")!.addEventListener("change", updateOrderApprovalButton);
 document.querySelector<HTMLButtonElement>("#approve-order")!.addEventListener("click", async () => {
   if (!currentCart) return;
+  const button = document.querySelector<HTMLButtonElement>("#approve-order")!;
   const status = document.querySelector<HTMLElement>("#order-status")!;
-  const deliveryAddress = (document.querySelector<HTMLTextAreaElement>("#address")!).value.trim();
+  const select = document.querySelector<HTMLSelectElement>("#payment-method")!;
+  const live = Boolean(currentCart.live);
+  button.disabled = true; // one press, one checkout; the server never resends it either
+  status.textContent = live ? "Placing your order on Swiggy…" : "Placing the mock order…";
   try {
     const order = await apiRequest<Order>(`/api/v1/sessions/${sessionId}/order/approve`, jsonBody({
       cart_version: currentCart.cart_version, payable_amount: currentCart.payable_amount,
-      delivery_address: deliveryAddress,
-      payment_method: (document.querySelector<HTMLSelectElement>("#payment-method")!).value,
+      delivery_address: (document.querySelector<HTMLTextAreaElement>("#address")!).value.trim(),
+      payment_method: select.value,
       approved: true,
     }));
-    const method = (document.querySelector<HTMLSelectElement>("#payment-method")!).selectedOptions[0].textContent;
-    status.textContent = `Mock order ${order.order_id}: ${order.status}. Payment: ${method}. Delivery status: ${order.delivery_status}. No real order was placed.`;
-  } catch (error) { status.textContent = error instanceof Error ? error.message : "Order approval failed."; }
+    const method = select.selectedOptions[0]?.textContent ?? select.value;
+    if (order.status === "PENDING_PAYMENT" && order.payment) { showPendingPayment(order); return; }
+    status.textContent = live
+      ? `Swiggy order ${order.order_id}: ${order.status}. Payment: ${method}.${order.message ? ` ${order.message}` : ""}`
+      : `Mock order ${order.order_id}: ${order.status}. Payment: ${method}. Delivery status: ${order.delivery_status}. No real order was placed.`;
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : "Order approval failed.";
+    button.disabled = false;
+  }
 });
+
+function safePaymentLink(url: string | null): string | null {
+  if (!url) return null;
+  return url.startsWith("https://") || url.startsWith("upi://") ? url : null;
+}
+
+function showPendingPayment(order: Order): void {
+  const status = document.querySelector<HTMLElement>("#order-status")!;
+  const payment = order.payment!;
+  status.replaceChildren(paragraph(`Swiggy order ${order.order_id} is waiting for payment. Pay on Swiggy's page, then this panel checks the status.`));
+  const link = safePaymentLink(payment.bridge_url) ?? safePaymentLink(payment.upi_intent_url);
+  if (link) {
+    const anchor = document.createElement("a"); anchor.className = "connect-link"; anchor.href = link; anchor.target = "_blank"; anchor.rel = "noreferrer";
+    anchor.textContent = payment.is_qr ? "Open Swiggy's payment page (QR code)" : "Open the UPI payment";
+    status.append(anchor);
+  }
+  const progress = paragraph("Waiting for payment…"); progress.setAttribute("role", "status"); status.append(progress);
+  const check = document.createElement("button"); check.type = "button"; check.className = "secondary wide"; check.textContent = "Check payment now"; status.append(check);
+  const started = Date.now();
+  let timer = 0;
+  const poll = async (): Promise<void> => {
+    window.clearTimeout(timer);
+    try {
+      const result = await apiRequest<PaymentStatus>(`/api/v1/sessions/${sessionId}/payment/status`, { method: "POST" });
+      if (result.terminal) {
+        progress.textContent = result.status === "ORDER_CONFIRMED"
+          ? `Paid. Swiggy order ${result.order_id} is confirmed.`
+          : `Payment did not go through (${result.status}). ${result.message ?? ""} Check the Swiggy app before trying again.`;
+        check.hidden = true; return;
+      }
+      progress.textContent = result.message ?? "Still waiting for payment…";
+    } catch (error) { progress.textContent = error instanceof Error ? error.message : "Could not check the payment."; }
+    if (Date.now() - started < payment.max_poll_seconds * 1000) {
+      timer = window.setTimeout(poll, Math.max(3, payment.poll_interval_seconds) * 1000);
+    } else {
+      progress.textContent = "Stopped checking automatically. Press Check payment now, or look in the Swiggy app.";
+    }
+  };
+  check.addEventListener("click", () => { void poll(); });
+  timer = window.setTimeout(poll, Math.max(3, payment.poll_interval_seconds) * 1000);
+}

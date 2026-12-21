@@ -19,6 +19,8 @@ from recipe_to_basket.domain.ingredients import (
 from recipe_to_basket.domain.products import (
     IngredientProductResults,
     OrderResult,
+    PaymentOption,
+    PaymentStatus,
     ProductCandidate,
     RetailerCart,
     RetailerCartItem,
@@ -202,10 +204,25 @@ class CheckoutInput(BaseModel):
     cart: RetailerCart
     approval_id: str
     cart_version: str
+    payment: PaymentOption
 
 
 class OrderStatusInput(BaseModel):
     approval_id: str
+    cart: RetailerCart | None = None
+
+
+class NoInput(BaseModel):
+    pass
+
+
+class PaymentOptionsOutput(BaseModel):
+    options: list[PaymentOption]
+
+
+class CheckPaymentInput(BaseModel):
+    order_id: str
+    payment_ref: dict[str, object]
 
 
 class OrderLookup(BaseModel):
@@ -259,10 +276,16 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
         return CartLookup(cart=await adapter.get_cart(args.cart_version, args.fallback))
 
     async def checkout(args: CheckoutInput) -> OrderResult:
-        return await adapter.checkout(args.cart, args.approval_id, args.cart_version)
+        return await adapter.checkout(args.cart, args.approval_id, args.cart_version, args.payment)
 
     async def order_status(args: OrderStatusInput) -> OrderLookup:
-        return OrderLookup(order=await adapter.get_order_by_approval(args.approval_id))
+        return OrderLookup(order=await adapter.get_order_by_approval(args.approval_id, args.cart))
+
+    async def payment_options(_: NoInput) -> PaymentOptionsOutput:
+        return PaymentOptionsOutput(options=await adapter.get_payment_options())
+
+    async def check_payment(args: CheckPaymentInput) -> PaymentStatus:
+        return await adapter.check_payment(args.order_id, args.payment_ref)
 
     registry.register(
         ToolSpec(
@@ -282,6 +305,7 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
             RetailerCart,
             frozenset({WorkflowState.PRODUCTS_AWAITING_CONFIRMATION}),
             prepare_cart,
+            timeout_seconds=30,
         )
     )
     # Side effect: only after the user approved the exact products and quantities.
@@ -292,10 +316,29 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
             RetailerCart,
             frozenset({WorkflowState.PRODUCTS_CONFIRMED}),
             add_to_cart,
+            timeout_seconds=45,
         )
     )
     registry.register(
-        ToolSpec("retailer_get_cart", GetCartInput, CartLookup, CART_READ_STATES, get_cart)
+        ToolSpec(
+            "retailer_get_cart",
+            GetCartInput,
+            CartLookup,
+            CART_READ_STATES,
+            get_cart,
+            timeout_seconds=30,
+        )
+    )
+    # Read-only: the payment methods the retailer offers for the verified cart.
+    registry.register(
+        ToolSpec(
+            "retailer_get_payment_options",
+            NoInput,
+            PaymentOptionsOutput,
+            frozenset({WorkflowState.CART_VERIFIED}),
+            payment_options,
+            timeout_seconds=30,
+        )
     )
     # Side effect: only once a fresh order approval moved the session to ORDER_SUBMITTED.
     registry.register(
@@ -305,6 +348,7 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
             OrderResult,
             frozenset({WorkflowState.ORDER_SUBMITTED}),
             checkout,
+            timeout_seconds=60,
         )
     )
     registry.register(
@@ -314,6 +358,18 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
             OrderLookup,
             frozenset({WorkflowState.ORDER_SUBMITTED}),
             order_status,
+            timeout_seconds=30,
+        )
+    )
+    # Polls a pending UPI payment and confirms the order once Swiggy reports success.
+    registry.register(
+        ToolSpec(
+            "retailer_check_payment",
+            CheckPaymentInput,
+            PaymentStatus,
+            frozenset({WorkflowState.ORDER_SUBMITTED}),
+            check_payment,
+            timeout_seconds=30,
         )
     )
 

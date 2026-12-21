@@ -232,3 +232,9 @@ legend { padding: 0 6px; font-family: var(--font-serif); font-size: 15.5px; font
   button, .candidate, input, textarea, select { transition: none; }
 }
 button.secondary.wide { width: 100%; margin-top: 14px; }
+
+/* Swiggy bill lines under a live cart */
+.bill { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 8px 0; font-size: 13px; color: var(--muted, inherit); }
+.bill dt, .bill dd { margin: 0; }
+.bill dd { text-align: right; font-variant-numeric: tabular-nums; }
+p.total { font-weight: 600; }
