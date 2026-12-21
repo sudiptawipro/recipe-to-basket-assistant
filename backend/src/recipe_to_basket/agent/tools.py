@@ -54,6 +54,8 @@ class ToolSpec:
     output_model: type[BaseModel]
     allowed_states: frozenset[WorkflowState]
     handler: Callable[[BaseModel], Any | Awaitable[Any]]
+    # Overrides the harness default for slow remote tools (a live retailer search batch).
+    timeout_seconds: float | None = None
 
 
 class ToolRegistry:
@@ -75,6 +77,7 @@ class ToolRegistry:
         if tool is None or state not in tool.allowed_states:
             raise ToolDeniedError(f"Tool is unavailable in state {state}")
         validated_input = tool.input_model.model_validate(payload)
+        timeout_seconds = tool.timeout_seconds or timeout_seconds
         try:
             if inspect.iscoroutinefunction(tool.handler):
                 result = await asyncio.wait_for(
@@ -227,9 +230,15 @@ CART_READ_STATES = frozenset(
 
 def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -> None:
     async def search(args: SearchInput) -> SearchOutput:
+        names = [item.ingredient_name for item in args.items]
+        search_many = getattr(adapter, "search_many", None)
+        if search_many is not None:  # live adapters batch the whole list in one session
+            found: dict[str, list[ProductCandidate]] = await search_many(names)
+        else:
+            found = {name: await adapter.search_products(name) for name in names}
         results = []
         for item in args.items:
-            candidates: list[ProductCandidate] = await adapter.search_products(item.ingredient_name)
+            candidates = found.get(item.ingredient_name, [])
             results.append(
                 IngredientProductResults(
                     ingredient_name=item.ingredient_name,
@@ -256,7 +265,14 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
         return OrderLookup(order=await adapter.get_order_by_approval(args.approval_id))
 
     registry.register(
-        ToolSpec("retailer_search_products", SearchInput, SearchOutput, DISCOVERY_STATES, search)
+        ToolSpec(
+            "retailer_search_products",
+            SearchInput,
+            SearchOutput,
+            DISCOVERY_STATES,
+            search,
+            timeout_seconds=90,
+        )
     )
     # Prices the selected products without touching the retailer cart.
     registry.register(
