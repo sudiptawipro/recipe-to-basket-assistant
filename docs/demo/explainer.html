@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recipe to basket explainer</title>
+<meta name="claude:search" content="A slide-by-slide explainer of a recipe-to-grocery-basket agent. Each slide pairs one step of the user journey with what the backend does, the agentic design idea behind it, and a real code snippet. Use the arrow keys or the step rail to move. Like a conference talk deck or an annotated system walkthrough.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#faf9f5,#1f1e1d);--panel:light-dark(#f3f1ea,#262624);--card:light-dark(#ffffff,#2e2d2a);
+  --line:light-dark(#e4e1d6,#3d3c38);--ink:light-dark(#141413,#f0eee6);--muted:light-dark(#5e5d59,#b4b1a8);
+  --clay:light-dark(#c96442,#e08b6d);--deep:light-dark(#a9502e,#e08b6d);--soft:light-dark(#f5e6dd,#3a2b24);
+  --good:light-dark(#2f6b47,#8fc7a3);--goodsoft:light-dark(#e3efe7,#22332a);--code:light-dark(#2a2926,#191817);--codeink:#ece9df;
+  --serif:"Source Serif 4","Iowan Old Style",Georgia,serif;--sans:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 var(--sans);overflow:hidden}
+h1,h2,h3{font-family:var(--serif);font-weight:500;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(34px,5vw,56px)}h2{font-size:clamp(28px,3.4vw,42px)}h3{font-size:19px;font-weight:600;margin-bottom:6px}
+p{margin:0 0 10px}
+code,pre{font-family:var(--mono)}
+#deck{display:flex;height:calc(100% - 64px);overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none}
+#deck::-webkit-scrollbar{display:none}
+.slide{flex:0 0 100%;height:100%;scroll-snap-align:start;overflow-y:auto;padding:clamp(20px,3.2vw,48px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.kicker{color:var(--deep);font-weight:600;font-size:15px;margin-bottom:8px}
+.lede{font-size:clamp(17px,1.6vw,20px);color:var(--muted);max-width:62ch;margin-top:12px}
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:22px;margin-top:22px;align-items:start}
+.box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px}
+.box+.box{margin-top:14px}
+.label{font-size:13.5px;font-weight:600;color:var(--muted);margin-bottom:6px}
+.concept{background:var(--soft);border-color:transparent}
+.concept dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:8px 0 0}
+.concept dt{font-weight:600;color:var(--deep)}.concept dd{margin:0}
+.fails{margin-top:10px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--deep) 25%,transparent);font-size:15.5px}
+.fails b{color:var(--deep)}
+ol.flow{list-style:none;margin:0;padding:0;counter-reset:f}
+ol.flow li{counter-increment:f;display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:15.5px}
+ol.flow li:last-child{border:0}
+ol.flow li::before{content:counter(f);width:24px;height:24px;border-radius:50%;background:var(--panel);color:var(--muted);font-size:12.5px;font-weight:600;display:grid;place-items:center;margin-top:1px}
+.tool{font-family:var(--mono);font-size:14px;background:var(--panel);padding:1px 6px;border-radius:6px;white-space:nowrap}
+.state{display:inline-block;font-family:var(--mono);font-size:12.5px;padding:2px 8px;border-radius:99px;background:var(--goodsoft);color:var(--good);font-weight:500}
+.arrow{color:var(--muted);margin:0 4px}
+pre{background:var(--code);color:var(--codeink);border-radius:14px;padding:14px 16px;margin:14px 0 0;font-size:13.5px;line-height:1.55;overflow-x:auto}
+pre .c{color:#a8a294}pre .k{color:#f0a07f}
+.file{font-size:13px;color:var(--muted);margin-top:14px;font-family:var(--mono)}
+.file+pre{margin-top:6px}
+/* mini side panel mock */
+.phone{background:var(--panel);border-radius:14px;padding:12px;border:1px solid var(--line)}
+.phone .row{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px;font-size:14.5px}
+.phone .warn{background:var(--soft);color:var(--deep);border-radius:10px;padding:8px 10px;margin-bottom:8px;font-size:14.5px;font-weight:500}
+.phone .ok{background:var(--goodsoft);color:var(--good);border-radius:10px;padding:8px 10px;margin-bottom:8px;font-size:14.5px;font-weight:500}
+.phone .btn{display:block;text-align:center;background:var(--deep);color:#fff;border-radius:10px;padding:9px;font-weight:600;font-size:14.5px}
+.phone .btn.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.phone .meta{font-size:13px;color:var(--muted)}
+.phone .sum{display:flex;justify-content:space-between;font-size:14px;padding:2px 2px}
+.phone .sum b{font-family:var(--serif);font-size:16px}
+/* cover and architecture */
+.cover{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px;align-items:center;min-height:100%}
+.diagram{width:100%;height:auto;display:block}
+.diagram text{font-family:var(--sans);fill:var(--ink)}
+.diagram .sub{fill:var(--muted);font-size:12px}
+.diagram .node{fill:var(--card);stroke:var(--line)}
+.diagram .hot{fill:var(--soft);stroke:var(--clay)}
+.diagram .ext{fill:var(--panel);stroke:var(--line);stroke-dasharray:4 4}
+.diagram .ln{stroke:var(--muted);stroke-width:1.5;fill:none}
+.diagram .lnhot{stroke:var(--clay);stroke-width:2.5;fill:none}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:26px}
+.three .box h3{font-size:22px}
+.big{font-family:var(--serif);font-size:clamp(40px,5vw,64px);color:var(--deep);line-height:1}
+.take{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 22px;margin-top:22px;counter-reset:t}
+.take .box{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;align-items:start}
+.take .n{font-family:var(--serif);font-size:30px;color:var(--clay);line-height:1}
+.take p{margin:0;color:var(--muted);font-size:15.5px}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+td,th{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600;font-size:13.5px}
+.scroll{overflow-x:auto}
+/* bottom rail */
+#rail{height:64px;display:flex;align-items:center;gap:14px;padding:0 max(5vw,16px);border-top:1px solid var(--line);background:var(--bg)}
+#rail button{font:500 15px var(--sans);color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;min-width:44px;height:44px;padding:0 14px;cursor:pointer}
+#rail button:focus-visible,#dots button:focus-visible{outline:2px solid var(--clay);outline-offset:2px}
+#dots{flex:1;display:flex;align-items:center;gap:4px;overflow-x:auto;scrollbar-width:none}
+#dots button{flex:1 0 14px;min-width:14px;height:44px;padding:0;border:0;background:none;display:grid;place-items:center}
+#dots button span{display:block;width:100%;height:6px;border-radius:3px;background:var(--line)}
+#dots button.seen span{background:color-mix(in srgb,var(--clay) 40%,var(--line))}
+#dots button.now span{background:var(--clay);height:8px}
+#pos{font-size:14px;color:var(--muted);white-space:nowrap}
+@media(max-width:900px){.grid,.cover,.three,.take{grid-template-columns:minmax(0,1fr)}body{font-size:16px}#pos{display:none}}
+@media(prefers-reduced-motion:reduce){#deck{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div id="deck">
+
+<section class="slide" id="start" aria-label="Title">
+  <div class="wrap cover">
+    <div>
+      <div class="kicker">Agentic systems, taught through one shopping trip</div>
+      <h1>Recipe to basket: an agent you can trust with your cart</h1>
+      <p class="lede">A Chrome side panel turns a dish into a Swiggy Instamart order. The interesting part is not that it shops. It is how it is stopped from shopping wrongly.</p>
+      <p class="lede">Each slide pairs one step you see with what the backend does, the design idea behind it, and the real code. Use the left and right arrow keys.</p>
+      <p class="lede" style="font-size:15px">Grown from the original journey map in docs/USER_JOURNEY.html, now matching the code as built.</p>
+    </div>
+    <svg class="diagram" viewBox="0 0 640 420" role="img" aria-label="The journey as two lanes: what the person does above, what the backend does below, with four approval gates">
+      <text x="0" y="22" class="sub">What you do</text>
+      <text x="0" y="262" class="sub">What the backend does</text>
+      <path class="lnhot" d="M20 140 H620"/>
+      <g id="stops"></g>
+      <text x="20" y="400" class="sub">Filled circles are approvals. Nothing reaches Swiggy's cart or orders without one.</text>
+    </svg>
+  </div>
+</section>
+
+<section class="slide" id="architecture" aria-label="Architecture">
+  <div class="wrap">
+    <div class="kicker">The shape of the system</div>
+    <h2>Routes drive a state machine; every outside call goes through one harness</h2>
+    <p class="lede">The model is used in one place, to turn text into a recipe. Everything that spends or changes something is ordinary code with a typed contract, a permitted state and an audit row.</p>
+    <div class="scroll" style="margin-top:18px">
+    <svg class="diagram" viewBox="0 0 1200 430" style="min-width:820px" role="img" aria-label="Architecture diagram">
+      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
+      <rect class="node" x="10" y="150" width="190" height="110" rx="14"/>
+      <text x="28" y="186" font-weight="600">Chrome side panel</text><text x="28" y="208" class="sub">Manifest V3, TypeScript</text><text x="28" y="228" class="sub">Shows, asks, never holds</text><text x="28" y="246" class="sub">a token or a password</text>
+      <rect class="node" x="250" y="150" width="200" height="110" rx="14"/>
+      <text x="268" y="186" font-weight="600">FastAPI routes</text><text x="268" y="208" class="sub">One route per user step</text><text x="268" y="228" class="sub">Checks state, binds</text><text x="268" y="246" class="sub">approvals, commits</text>
+      <rect class="hot" x="500" y="40" width="250" height="100" rx="14"/>
+      <text x="518" y="76" font-weight="600">Workflow state machine</text><text x="518" y="98" class="sub">15 states, explicit transitions</text><text x="518" y="118" class="sub">Stored on the session row</text>
+      <rect class="hot" x="500" y="170" width="250" height="110" rx="14"/>
+      <text x="518" y="206" font-weight="600">Harness</text><text x="518" y="228" class="sub">8 calls per request, per-tool</text><text x="518" y="248" class="sub">timeouts, audit on every call</text>
+      <rect class="hot" x="500" y="310" width="250" height="100" rx="14"/>
+      <text x="518" y="346" font-weight="600">Tool registry</text><text x="518" y="368" class="sub">11 tools, each with input and</text><text x="518" y="388" class="sub">output schema and allowed states</text>
+      <rect class="node" x="800" y="170" width="190" height="110" rx="14"/>
+      <text x="818" y="206" font-weight="600">Retailer adapters</text><text x="818" y="228" class="sub">One contract: mock (Zepto)</text><text x="818" y="248" class="sub">and Swiggy Instamart</text>
+      <rect class="node" x="800" y="310" width="190" height="100" rx="14"/>
+      <text x="818" y="346" font-weight="600">Swiggy MCP client</text><text x="818" y="368" class="sub">OAuth 2.1 with PKCE, one</text><text x="818" y="388" class="sub">MCP session per batch</text>
+      <rect class="ext" x="1030" y="310" width="160" height="100" rx="14"/>
+      <text x="1046" y="346" font-weight="600">Swiggy</text><text x="1046" y="368" class="sub">mcp.swiggy.com/im</text><text x="1046" y="388" class="sub">your real account</text>
+      <rect class="ext" x="250" y="20" width="200" height="90" rx="14"/>
+      <text x="268" y="56" font-weight="600">Gemini</text><text x="268" y="78" class="sub">Recipe text to a typed</text><text x="268" y="96" class="sub">schema, nothing else</text>
+      <rect class="node" x="250" y="310" width="200" height="100" rx="14"/>
+      <text x="268" y="346" font-weight="600">Postgres 16</text><text x="268" y="368" class="sub">Sessions, pantry, matches,</text><text x="268" y="388" class="sub">tool_invocations audit</text>
+      <path class="ln" d="M200 205H246" marker-end="url(#ah)"/>
+      <path class="ln" d="M350 150V114" marker-end="url(#ah)"/>
+      <path class="ln" d="M450 190C480 190 470 100 496 92" marker-end="url(#ah)"/>
+      <path class="ln" d="M450 220H496" marker-end="url(#ah)"/>
+      <path class="ln" d="M625 280V306" marker-end="url(#ah)"/>
+      <path class="ln" d="M750 360C780 360 770 230 796 228" marker-end="url(#ah)"/>
+      <path class="ln" d="M895 280V306" marker-end="url(#ah)"/>
+      <path class="lnhot" d="M990 360H1026" marker-end="url(#ah)"/>
+      <path class="ln" d="M560 280C540 330 480 360 454 360" marker-end="url(#ah)"/>
+      <path class="ln" d="M350 260V306" marker-end="url(#ah)"/>
+    </svg>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="rule" aria-label="Division of labour">
+  <div class="wrap">
+    <div class="kicker">The rule the design follows</div>
+    <h2>The model proposes, code decides, and you approve every write</h2>
+    <div class="three">
+      <div class="box"><div class="big">1</div><h3>Model call</h3><p>Turning a dish name or a messy page into a recipe with quantities and units. This is the part that needs language understanding, and its output is checked against a schema before anything uses it.</p></div>
+      <div class="box"><div class="big">11</div><h3>Deterministic tools</h3><p>Scaling, unit conversion, pantry subtraction, product ranking, cart versions, approval hashes. Each one is a plain function you can unit test, wrapped as a tool with a schema.</p></div>
+      <div class="box"><div class="big">4</div><h3>Human approvals</h3><p>Confirm the ingredients, approve the cart update, approve the order with its payment method, and pay on Swiggy's own page. Each approval covers one exact version of the thing approved.</p></div>
+    </div>
+    <p class="lede" style="margin-top:22px">Agentic does not have to mean the model drives everything. Here it is a workflow agent: the person and the state machine choose the next step, and the tools do the work. The same registry and state checks would still hold if a model chose the tools.</p>
+  </div>
+</section>
+
+<!-- journey slides are drawn from the steps array below -->
+<div id="journey" style="display:contents"></div>
+
+<section class="slide" id="takeaways" aria-label="Takeaways">
+  <div class="wrap">
+    <div class="kicker">What to take away</div>
+    <h2>Six habits that make an agent safe to hand a real account</h2>
+    <div class="take">
+      <div class="box"><span class="n">1</span><div><h3>Keep the model at the edges</h3><p>Use it where language is the problem, then convert its output into a typed object and stop trusting it.</p></div></div>
+      <div class="box"><span class="n">2</span><div><h3>Give every write one door</h3><p>A tool that changes the world is allowed in exactly one state, and the route must earn that state.</p></div></div>
+      <div class="box"><span class="n">3</span><div><h3>Bind approvals to content</h3><p>Hash what was shown. If the cart, total, address or payment changes, the old yes no longer applies.</p></div></div>
+      <div class="box"><span class="n">4</span><div><h3>Read back from the source of truth</h3><p>The reply to a write is a claim. What the retailer holds afterwards is the fact you show and approve.</p></div></div>
+      <div class="box"><span class="n">5</span><div><h3>At most once for what cannot be undone</h3><p>Never retry a checkout. When a reply is lost, look the outcome up, and say unknown rather than guess.</p></div></div>
+      <div class="box"><span class="n">6</span><div><h3>Log outcomes, not payloads</h3><p>Tool name, status, duration and error type per call, kept even when the request fails. No arguments, no personal data.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="limits" aria-label="Where it breaks">
+  <div class="wrap">
+    <div class="kicker">Where these patterns fail</div>
+    <h2>Honest limits of this design</h2>
+    <div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
+      <div>
+        <div class="box"><h3>Lost-order lookup is a heuristic</h3><p>Swiggy offers no idempotency key, so a lost checkout reply is matched to a new active order with the same total. A second same-total order placed in the Swiggy app at the same moment could be mistaken for it. When nothing matches, the app says unknown and sends nothing.</p></div>
+        <div class="box"><h3>Approval fatigue is real</h3><p>Four approvals per order is right for a teaching tool. A product would remember low-risk choices and keep the explicit yes only for money and irreversible steps.</p></div>
+        <div class="box"><h3>Tokens live in memory</h3><p>Restarting the backend signs you out of Swiggy. Fine for one person on one laptop; a shared service would need encrypted, per-user token storage.</p></div>
+      </div>
+      <div>
+        <div class="box"><h3>Bounded calls are not bounded reasoning</h3><p>The harness caps tool calls and time per request. If a model chose the tools, product names and page text would become a prompt-injection path, and the state checks would be the last line, not the first.</p></div>
+        <div class="box"><h3>Ranking is shallow</h3><p>Candidates are ranked by word overlap, availability and pack fit. Regional names such as dhania for coriander will miss without a synonym list or embeddings.</p></div>
+        <div class="box"><h3>Some retailer fields are guesses</h3><p>Swiggy's docs do not name the UPI polling interval fields, so the panel polls every 5 seconds for up to 5 minutes. Recorded shapes from a real run should replace the guesses.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="demo" aria-label="Live demo">
+  <div class="wrap cover">
+    <div>
+      <div class="kicker">Next</div>
+      <h1>Now the live run</h1>
+      <p class="lede">Watch for the four gates: the ingredient confirmation, the warning about what the cart update replaces, the read-back with Swiggy's real bill, and the separate order approval with a payment method Swiggy offered.</p>
+    </div>
+    <div class="box">
+      <div class="label">The sequence the Postgres test checks in the audit table</div>
+      <div class="scroll"><table>
+        <thead><tr><th>Tool</th><th>Status</th></tr></thead>
+        <tbody id="audit"></tbody>
+      </table></div>
+    </div>
+  </div>
+</section>
+
+</div>
+<nav id="rail" aria-label="Slides">
+  <button id="prev" type="button" aria-label="Previous slide">Back</button>
+  <div id="dots"></div>
+  <span id="pos" aria-live="polite"></span>
+  <button id="next" type="button" aria-label="Next slide">Next</button>
+</nav>
+
+<script>
+{
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const code = s => esc(s).split("\n").map(l => /^\s*#/.test(l) ? `<span class="c">${l}</span>` : l.replace(/^(\s*)(async def|def|class|if|for|return|raise|try|except|await)\b/, '$1<span class="k">$2</span>')).join("\n");
+const st = s => `<span class="state">${s}</span>`;
+const tl = s => `<span class="tool">${s}</span>`;
+const to = (a, b) => `${st(a)}<span class="arrow">to</span>${st(b)}`;
+
+const steps = [
+{t:"Describe a dish or clip a recipe", gate:false,
+ see:`<div class="row">Chicken Thai green curry for four</div><div class="row meta">or a recipe page URL</div><span class="btn">Get recipe</span>`,
+ flow:[`A URL is fetched only if every address it resolves to is public, which blocks requests to your own network.`,
+   `A page with schema.org Recipe JSON-LD is parsed directly, with no model call.`,
+   `Otherwise Gemini returns JSON that must match the ${tl("ModelRecipe")} schema, validated by Pydantic.`,
+   `${to("REQUEST_RECEIVED","RECIPE_READY")} then on to ingredient confirmation.`],
+ concept:["Structured output, deterministic first","A model's free text cannot drive code. A schema turns its answer into a typed contract, and parsing data the page already has avoids the model entirely.","response_schema on the call, model_validate_json on the reply."],
+ fails:"the model invents plausible quantities. The next step exists because of this.",
+ file:"backend/src/recipe_to_basket/integrations/llm.py",
+ snip:`response = await asyncio.to_thread(
+    self._client.models.generate_content,
+    model=self._model,
+    contents=request,
+    config=types.GenerateContentConfig(
+        response_mime_type="application/json", response_schema=ModelRecipe
+    ),
+)
+if not response.text:
+    raise ValueError("Recipe provider returned an empty response")
+return to_domain_recipe(ModelRecipe.model_validate_json(response.text), servings)`},
+{t:"Confirm the ingredients", gate:true,
+ see:`<div class="row">400 ml coconut milk</div><div class="row">2 tbsp green curry paste</div><div class="row">500 g chicken thigh</div><span class="btn">These are right</span>`,
+ flow:[`You edit or accept the list. Nothing downstream sees an unconfirmed ingredient.`,
+   `${to("INGREDIENTS_AWAITING_CONFIRMATION","INGREDIENTS_CONFIRMED")}`,
+   `${tl("transition()")} refuses any jump that is not in the table, so a route cannot skip a step by mistake.`],
+ concept:["A human at the point of ambiguity","The cheapest place to catch a model's mistake is before it becomes a shopping list. An explicit state machine makes that checkpoint impossible to bypass.","A transition table and one function every route must call."],
+ fails:"every extra confirmation costs attention. Ask where an error is likely and expensive, not everywhere.",
+ file:"backend/src/recipe_to_basket/agent/workflow.py",
+ snip:`WorkflowState.INGREDIENTS_AWAITING_CONFIRMATION: {
+    WorkflowState.INGREDIENTS_CONFIRMED,
+    WorkflowState.FAILED,
+    WorkflowState.CANCELLED,
+},
+
+def transition(current: WorkflowState, target: WorkflowState) -> WorkflowState:
+    if target not in TRANSITIONS[current]:
+        raise ValueError(f"Invalid workflow transition: {current} -> {target}")
+    return target`},
+{t:"Check the pantry", gate:false,
+ see:`<div class="row">Pantry: coconut milk 200 ml</div><span class="btn">Check what I need</span><div class="ok" style="margin-top:8px">Buy 200 ml coconut milk, 2 tbsp paste, 500 g chicken</div>`,
+ flow:[`${tl("calculate_missing_ingredients")} runs through the harness, allowed only after ingredients are confirmed.`,
+   `Units are normalised (tbsp to ml, kg to g) and pantry stock is subtracted by name.`,
+   `Lines without a usable unit are marked uncertain instead of guessed.`,
+   `${to("INGREDIENTS_CONFIRMED","PANTRY_CHECKED")}`],
+ concept:["Tools for arithmetic; the database is the memory","Language models are unreliable at unit conversion and subtraction, so a pure function does it exactly. Your pantry lives in Postgres, not in a prompt: persistent application data, read through a tool when needed.","A plain function registered as a tool, reading pantry rows from the database."],
+ fails:"pantry names drift from recipe names. Canonical names help; they do not solve it.",
+ file:"backend/src/recipe_to_basket/domain/ingredients.py",
+ snip:`def calculate_missing(
+    required: list[Ingredient], pantry: list[PantryItem]
+) -> list[MissingIngredient]:
+    result = []
+    indexed: dict[str, list[PantryItem]] = {}
+    for item in pantry:
+        indexed.setdefault(canonical_name(item.name), []).append(item)
+    for ingredient in required:
+        need = normalise_ingredient(ingredient)
+        available = Decimal(0)
+        uncertain = need.quantity is None or need.unit is None`},
+{t:"Connect Swiggy and choose an address", gate:false,
+ see:`<span class="btn alt">Connect your Swiggy account</span><div class="row" style="margin-top:8px">Home, Bannerghatta Road</div><div class="meta">Phone verification happens on Swiggy's own page</div>`,
+ flow:[`The backend registers a public OAuth client, then sends you to Swiggy with a PKCE challenge.`,
+   `Swiggy redirects back with a code; the backend swaps it for tokens kept only in its memory.`,
+   `${tl("get_addresses")} lists saved addresses. Only the chosen address id is stored, never the text.`,
+   `Refresh sends the registered client id, and keeps the old refresh token if none comes back.`],
+ concept:["Delegated authority","The agent never sees your password or OTP. It holds a scoped, revocable token that Swiggy issued, so you can withdraw it without changing anything else.","OAuth 2.1 with PKCE and dynamic client registration."],
+ fails:"tokens in memory vanish on restart. A shared service needs encrypted per-user storage.",
+ file:"backend/src/recipe_to_basket/integrations/swiggy_mcp.py",
+ snip:`self._tokens = OAuthTokens(
+    access_token=token["access_token"],
+    # Some servers rotate refresh tokens; keep the old one if none is returned.
+    refresh_token=token.get("refresh_token", tokens.refresh_token),
+    expires_at=time.time() + int(token.get("expires_in", 432000)),
+    client_id=tokens.client_id,
+)`},
+{t:"Search the live catalogue", gate:false,
+ see:`<div class="meta">Ingredient 1 of 3 · need 200 ml</div><div class="row">Dabur Coconut Milk 200 ml · ₹85 · in stock</div><div class="row">Dabur Coconut Milk 400 ml · out of stock</div><span class="btn alt">Next</span>`,
+ flow:[`The route calls ${tl("retailer_search_products")} through the harness: state check, 90 second timeout, call budget, audit row.`,
+   `The Swiggy adapter opens one MCP session and runs ${tl("search_products")} for every ingredient in it.`,
+   `Only variations with a SKU and variant id are kept, then ranked by name match, stock, pack fit and spend.`,
+   `${to("RETAILER_SELECTED","PRODUCTS_AWAITING_CONFIRMATION")}`],
+ concept:["Tool calling over MCP, inside a bounded harness","Swiggy publishes its catalogue as MCP tools. Our own tools wrap them: each has a schema and the states it may run in, and the harness adds limits and a record, so no route can call Swiggy around it.","A frozen ToolSpec per tool; the registry checks state before invoking; the adapter speaks MCP."],
+ fails:"word-overlap ranking misses regional names. A synonym list or embeddings would help.",
+ file:"backend/src/recipe_to_basket/agent/tools.py",
+ snip:`registry.register(
+    ToolSpec(
+        "retailer_search_products",
+        SearchInput,
+        SearchOutput,
+        DISCOVERY_STATES,
+        search,
+        timeout_seconds=90,
+    )
+)
+
+# in ToolRegistry.invoke
+if state not in tool.allowed_states:
+    raise ToolDeniedError(f"Tool is unavailable in state {state}")`},
+{t:"Review what the cart update will do", gate:false,
+ see:`<div class="warn">Your Swiggy cart already has 1 x Old Chips. Approving replaces the whole cart.</div><div class="row">2 x Dabur Coconut Milk 200 ml</div><div class="sum"><span>Estimated</span><b>₹170</b></div>`,
+ flow:[`${tl("retailer_prepare_cart")} is allowed only while products await confirmation.`,
+   `It reads your live Swiggy cart and lists anything the update would remove.`,
+   `Nothing is written. The total is marked estimated, because Swiggy sets the real one.`],
+ concept:["Show the blast radius before a write","Swiggy's update replaces the entire cart. A dry run that names what will be lost turns a surprising side effect into an informed choice.","A read-only preview tool, separate from the write tool."],
+ fails:"the preview can go stale if the cart changes in the app before you approve. Step 8 catches that.",
+ file:"backend/src/recipe_to_basket/integrations/swiggy_adapter.py",
+ snip:`live = await self.client.call_tool("get_cart", {})
+wanted = {item.product.retailer_variant_id for item in items}
+replaces = [
+    f"{line.get('quantity', 1)} x {line.get('itemName', 'item')}"
+    for line in live.get("items", []) or []
+    if line.get("spinId") not in wanted
+]`},
+{t:"Approve the cart update", gate:true,
+ see:`<span class="btn">Update my Swiggy cart</span><div class="row" style="margin-top:8px">2 x Dabur Coconut Milk · ₹170</div><div class="sum"><span>Delivery fee</span><span>₹25</span></div><div class="sum"><span>To pay</span><b>₹195</b></div>`,
+ flow:[`${to("PRODUCTS_AWAITING_CONFIRMATION","PRODUCTS_CONFIRMED")} is committed before any write.`,
+   `${tl("retailer_add_to_cart")} sends one ${tl("update_cart")} with exactly the approved items, then ${tl("get_cart")} in the same session.`,
+   `Out-of-stock removals and capped quantities come back as notices you can see.`,
+   `The cart version is a hash of Swiggy's cart id, address, items and total. ${to("PRODUCTS_CONFIRMED","CART_UPDATED")}`],
+ concept:["Read-back verification","The reply to a write is only a claim. What the retailer holds afterwards is the fact, so that is what you see and what the next approval binds to.","Write and read in one MCP session; version the result."],
+ fails:"if the write's reply is lost, the read-back must show the approved items, or the app stops with 503.",
+ file:"backend/src/recipe_to_basket/integrations/swiggy_adapter.py",
+ snip:`updated, live = await self.client.call_tools(
+    [
+        ("update_cart", {"selectedAddressId": self._address(), "items": desired}),
+        ("get_cart", {}),
+    ],
+    timeout=45.0,
+)`},
+{t:"Verify the cart, again", gate:false,
+ see:`<div class="ok">Read back from your Swiggy cart</div><div class="meta">Changed it on your phone meanwhile?</div><div class="warn" style="margin-top:6px">Cart changed; review the new cart before approval</div>`,
+ flow:[`${tl("retailer_get_cart")} reads the live cart again and recomputes its version.`,
+   `A different version or total sends the session back to ${st("CART_UPDATED")} and clears any approval.`,
+   `A match moves on: ${to("CART_UPDATED","CART_VERIFIED")}`],
+ concept:["Optimistic concurrency","The cart is shared with the Swiggy app, which you can change at any time. An approval is for one exact version, so any change invalidates it instead of silently carrying over.","Compare a content hash; on mismatch, return 409 and ask again."],
+ fails:"only what is hashed is protected. Anything left out of the version can change unnoticed.",
+ file:"backend/src/recipe_to_basket/main.py",
+ snip:`if (
+    current.cart_version != session.cart_version
+    or current.payable_amount
+    != RetailerCart.model_validate(session.cart_snapshot).payable_amount
+):
+    session.cart_snapshot = current.model_dump(mode="json")
+    session.cart_version = current.cart_version
+    session.state = WorkflowState.CART_UPDATED.value
+    session.approval_hash = None
+    db.commit()
+    raise HTTPException(status_code=409, detail="Cart changed; review the new cart before approval")`},
+{t:"Choose payment and approve the order", gate:true,
+ see:`<div class="row">Pay with: Cash</div><div class="row meta">Options Swiggy offers right now</div><div class="row">I approve this exact Swiggy cart, amount, address and payment method. This places a real order.</div><span class="btn">Place order on Swiggy</span>`,
+ flow:[`${tl("retailer_get_payment_options")} lists only what Swiggy returns. No card or UPI details are entered here.`,
+   `On approval the cart is read once more and its version and total compared with what you approved.`,
+   `The payment options are fetched again; a method no longer offered returns 409.`,
+   `An approval hash binds version, amount, address and payment. ${to("CART_VERIFIED","ORDER_SUBMITTED")} is committed before checkout.`],
+ concept:["A separate approval, bound to content","Ordering is irreversible and costs money, so it gets its own yes, apart from the cart's. Hashing what was approved means the yes cannot be reused for a different cart or method.","SHA-256 over the approved fields, stored on the session."],
+ fails:"a hash binds content, not intent. If the screen showed the wrong thing, the hash faithfully binds the wrong thing.",
+ file:"backend/src/recipe_to_basket/main.py",
+ snip:`def _order_approval_hash(request: OrderApprovalRequest, address_id: str | None) -> str:
+    message = (
+        f"{request.cart_version}|{request.payable_amount}|{request.delivery_address.strip()}|"
+        f"{address_id or ''}|{request.payment_method}"
+    ).encode()`},
+{t:"Check out, exactly once", gate:false,
+ see:`<div class="meta">Placing your order on Swiggy…</div><div class="ok" style="margin-top:6px">Swiggy order 7781 confirmed</div><div class="meta">or: Order status is unknown; check your orders in the Swiggy app. No second checkout was sent.</div>`,
+ flow:[`Before checkout the adapter records your active Instamart orders.`,
+   `${tl("checkout")} is sent once. ${tl("confirmDuplicate")} is never set; a duplicate warning comes back to you.`,
+   `A timeout or dropped connection means unknown, not failed. The app looks for a new active order with the same total that was not there before.`,
+   `No match: 503, the session stays submitted, and pressing again only looks again.`],
+ concept:["At most once, without an idempotency key","A retried checkout can buy twice. When a reply is lost, the honest states are placed, not placed and unknown, and only a lookup can tell them apart.","Snapshot before, look up after, never resend."],
+ fails:"the lookup is a heuristic. A second same-total order placed at that moment could be mistaken for this one.",
+ file:"backend/src/recipe_to_basket/integrations/swiggy_adapter.py",
+ snip:`before = self.memory.get("orders_before")
+if cart is None or before is None:
+    return None
+data = await self.client.call_tool(
+    "get_orders", {"count": 10, "orderType": "INSTAMART", "activeOnly": True}
+)
+for order in data.get("orders", []) or []:
+    total = _money(order.get("totalAmount"))
+    if str(order.get("orderId")) in before:
+        continue
+    if total is not None and abs(total - cart.payable_amount) < 1:`},
+{t:"Pay by UPI on Swiggy's page", gate:true,
+ see:`<div class="row">Swiggy order 7781 is waiting for payment</div><span class="btn alt">Open Swiggy's payment page (QR code)</span><div class="meta" style="margin-top:8px">Waiting for payment…</div>`,
+ flow:[`A UPI checkout returns ${st("PENDING_PAYMENT")}; the session stays in ${st("ORDER_SUBMITTED")}.`,
+   `You pay on Swiggy's own page. The panel polls ${tl("retailer_check_payment")}, which calls ${tl("check_payment_status")}.`,
+   `${tl("confirm_order")} is called only after a final success that Swiggy did not confirm by itself.`,
+   `Success: ${st("ORDER_CONFIRMED")}. Failure: ${st("FAILED")}. A second order approval meanwhile returns 409.`],
+ concept:["Asynchronous completion with final states","Payment finishes outside the agent, on your phone. The agent waits for a final state from the system that owns it, instead of assuming success.","Poll a status tool; act only on terminal success or failure."],
+ fails:"Swiggy's docs do not name the polling fields, so the interval is a default of 5 seconds for up to 5 minutes.",
+ file:"backend/src/recipe_to_basket/integrations/swiggy_adapter.py",
+ snip:`if status.success and not status.confirmed:
+    # Swiggy says: confirm only after a terminal success that wasn't auto-confirmed.
+    arguments = {"orderId": order_id, "paasId": paas_id}
+    if payment_ref.get("transaction_id"):
+        arguments["transactionId"] = payment_ref["transaction_id"]
+    confirmed = await self.client.call_tool("confirm_order", arguments)`},
+{t:"Read the audit trail", gate:false,
+ see:`<div class="meta">You never see this screen. That is the point: it exists for when something goes wrong.</div><div class="row" style="margin-top:8px;font-family:var(--mono);font-size:13px">retailer_checkout · succeeded · 812 ms</div><div class="meta">example row</div>`,
+ flow:[`Every harness call, successful or not, writes one row to ${tl("tool_invocations")}.`,
+   `The row holds the tool name, status, duration and error type. No arguments, results or personal data.`,
+   `On Postgres the row is committed through its own session, so a failed call is kept even when the request rolls back.`],
+ concept:["Outcomes you can account for","When an agent acts for someone, you need to answer what it did and when, without storing what it saw. A thin, always-written log is enough to reconstruct a run.","An audit sink the harness calls on every tool event."],
+ fails:"without arguments you cannot replay a call. That is a privacy trade-off, made on purpose.",
+ file:"backend/src/recipe_to_basket/persistence/audit.py",
+ snip:`try:
+    with Session(bind=bind) as audit_db:
+        audit_db.add(row)
+        audit_db.commit()
+except SQLAlchemyError as error:  # the audit must never break the request
+    logger.error("Tool audit write failed (%s)", type(error).__name__)`}
+];
+
+const journey = document.getElementById("journey");
+journey.outerHTML = steps.map((s, i) => `
+<section class="slide" id="step-${i + 1}" aria-label="Step ${i + 1}: ${esc(s.t)}">
+  <div class="wrap">
+    <div class="kicker">Step ${i + 1} of ${steps.length}${s.gate ? " · an approval" : ""}</div>
+    <h2>${esc(s.t)}</h2>
+    <div class="grid">
+      <div>
+        <div class="box"><div class="label">What you see</div><div class="phone">${s.see}</div></div>
+        <div class="box concept"><div class="label">The idea</div><h3>${esc(s.concept[0])}</h3>
+          <dl><dt>Why</dt><dd>${esc(s.concept[1])}</dd><dt>How</dt><dd>${esc(s.concept[2])}</dd></dl>
+          <div class="fails"><b>Where it fails:</b> ${esc(s.fails)}</div></div>
+      </div>
+      <div>
+        <div class="box"><div class="label">What the backend does</div><ol class="flow">${s.flow.map(f => `<li><span>${f}</span></li>`).join("")}</ol>
+          <div class="file">${esc(s.file)}</div><pre><code>${code(s.snip)}</code></pre></div>
+      </div>
+    </div>
+  </div>
+</section>`).join("");
+
+const stopsSvg = document.getElementById("stops");
+stopsSvg.innerHTML = steps.map((s, i) => {
+  const x = 20 + i * (600 / (steps.length - 1));
+  const up = i % 2 === 0;
+  return `<line x1="${x}" y1="140" x2="${x}" y2="${up ? 70 : 210}" stroke="var(--line)"/>
+    <circle cx="${x}" cy="140" r="${s.gate ? 11 : 8}" fill="${s.gate ? "var(--clay)" : "var(--card)"}" stroke="var(--clay)" stroke-width="2.5"/>
+    <text x="${x}" y="${up ? 60 : 228}" text-anchor="middle" font-size="12.5">${i + 1}</text>`;
+}).join("") + steps.map((s, i) => {
+  const short = ["Dish","Confirm","Pantry","Connect","Search","Preview","Cart","Verify","Approve","Checkout","Pay","Audit"][i];
+  const x = 20 + i * (600 / (steps.length - 1));
+  return `<text x="${x}" y="${i % 2 === 0 ? 42 : 246}" text-anchor="middle" font-size="12" class="sub">${short}</text>`;
+}).join("") + `<text x="20" y="320" font-size="15">Recipe to a typed list, checked by you</text>
+  <text x="20" y="344" font-size="15">Live search, preview, write, read back</text>
+  <text x="20" y="368" font-size="15">One order, looked up if the reply is lost</text>`;
+
+const audit = ["calculate_missing_ingredients","retailer_search_products","retailer_prepare_cart","retailer_prepare_cart","retailer_add_to_cart","retailer_get_cart","retailer_get_cart","retailer_get_payment_options","retailer_checkout"];
+document.getElementById("audit").innerHTML = audit.map(n => `<tr><td><span class="tool">${n}</span></td><td>succeeded</td></tr>`).join("");
+
+const deck = document.getElementById("deck");
+const slides = [...deck.querySelectorAll(".slide")];
+const dots = document.getElementById("dots");
+const pos = document.getElementById("pos");
+dots.innerHTML = slides.map((s, i) => `<button type="button" aria-label="Go to slide ${i + 1}: ${esc(s.getAttribute("aria-label"))}"><span></span></button>`).join("");
+const dotEls = [...dots.children];
+let cur = 0;
+const smooth = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+const go = i => { cur = Math.max(0, Math.min(slides.length - 1, i)); deck.scrollTo({ left: cur * deck.clientWidth, behavior: smooth() }); mark(); };
+const mark = () => {
+  dotEls.forEach((d, i) => { d.classList.toggle("now", i === cur); d.classList.toggle("seen", i < cur); });
+  pos.textContent = `${cur + 1} / ${slides.length}`;
+  const id = slides[cur].id;
+  try { if (id && location.hash !== "#" + id) history.replaceState(null, "", "#" + id); } catch (e) { /* some frames refuse history changes */ }
+};
+dotEls.forEach((d, i) => d.addEventListener("click", () => go(i)));
+document.getElementById("prev").addEventListener("click", () => go(cur - 1));
+document.getElementById("next").addEventListener("click", () => go(cur + 1));
+addEventListener("keydown", e => {
+  if (e.target.closest && e.target.closest("input,textarea,select")) return;
+  if (["ArrowRight","PageDown"," "].includes(e.key)) { e.preventDefault(); go(cur + 1); }
+  else if (["ArrowLeft","PageUp"].includes(e.key)) { e.preventDefault(); go(cur - 1); }
+  else if (e.key === "Home") go(0); else if (e.key === "End") go(slides.length - 1);
+});
+let tid = 0;
+deck.addEventListener("scroll", () => { clearTimeout(tid); tid = setTimeout(() => { cur = Math.round(deck.scrollLeft / deck.clientWidth); mark(); }, 80); });
+const resize = new ResizeObserver(() => deck.scrollTo({ left: cur * deck.clientWidth }));
+resize.observe(deck);
+const fromHash = () => { const i = slides.findIndex(s => "#" + s.id === location.hash); if (i >= 0) { cur = i; deck.scrollTo({ left: i * deck.clientWidth }); } mark(); };
+addEventListener("hashchange", fromHash);
+fromHash();
+}
+</script>
+</body>
+</html>

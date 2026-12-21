@@ -83,7 +83,7 @@ Use this as a recording plan when the full extension journey is ready. The first
 | Segment | On screen | Explain |
 |---|---|---|
 | Product promise | Title card, then side panel | “Turn a dish idea or recipe page into a basket ready for your review.” State that the user chooses one retailer and controls every external action. |
-| Journey map | User journey document | Walk from dish/URL → recipe → ingredient review → pantry → one retailer → product match → cart review → separate checkout approval. |
+| Journey map | [docs/demo/explainer.html](demo/explainer.html), one step per screen | Walk the 12 steps from dish to audit trail: what the user sees, what the backend does, the agentic idea, and the code. Then the takeaways and limits slides. |
 | Capture and recipe | Enter a dish or URL in the extension; open the response in API docs/code | Show extension-to-API messaging, JSON-LD extraction and the Gemini adapter. Teach structured output and provider isolation. |
 | Review and quantities | Edit an ingredient/serving count; show scaling test | Explain Pydantic validation and why quantity arithmetic is deterministic. |
 | Pantry | Add stock, run missing-ingredient calculation | Explain compatible units, Decimal arithmetic and visible uncertainty. Show the migration and repository boundary. |
