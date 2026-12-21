@@ -300,15 +300,14 @@ class Harness:
                     continue
                 return AgentOutcome(finished=True, steps=step, result=result)
             if request.tool not in offered:
+                allowed = ", ".join([*offered, "finish"])
                 events.emit(
                     "tool_refused",
                     "harness",
                     request.tool,
                     status="not_offered",
                     state=state.value,
-                    detail={
-                        "rule": f"The model may only call {offered + ['finish']} in {state.value}"
-                    },
+                    detail={"rule": f"In {state.value} the model may only call {allowed}"},
                 )
                 history.append(f"{step}. {request.tool} was refused: it is not offered now.")
                 continue
