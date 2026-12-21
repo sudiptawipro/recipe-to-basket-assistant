@@ -26,21 +26,58 @@ let productGroups: ProductResults[] = [];
 let activeProductIndex = 0;
 const selectedProducts = new Map<number, { retailer_product_id: string; quantity: number }>();
 
+const stepOrder = ["start-form", "recipe-card", "pantry-card", "shopping-card"];
+
+function setProgress(index: number): void {
+  const items = Array.from(document.querySelectorAll<HTMLElement>("#progress li"));
+  items.forEach((item, i) => {
+    item.classList.toggle("done", i < index);
+    item.classList.toggle("current", i === index);
+    if (i === index) item.setAttribute("aria-current", "step"); else item.removeAttribute("aria-current");
+  });
+}
+
 function showStep(step: HTMLElement): void {
   for (const card of Array.from(document.querySelectorAll<HTMLElement>("main > .card"))) {
     card.hidden = card !== step;
   }
   step.scrollTop = 0;
+  setProgress(Math.max(0, stepOrder.indexOf(step.id)));
+}
+
+// Errors get their own box so they never read like ordinary progress text.
+function showError(target: HTMLElement, error: unknown, fallback: string): void {
+  const box = document.createElement("div");
+  box.className = "error-box";
+  box.setAttribute("role", "alert");
+  box.textContent = error instanceof Error ? error.message : fallback;
+  target.replaceChildren(box);
+  target.hidden = false;
+}
+
+// While a request runs, the button that started it shows it is busy and can't be pressed twice.
+function markBusy(button: HTMLButtonElement | null): () => void {
+  if (!button) return () => undefined;
+  const wasDisabled = button.disabled;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  return () => { button.removeAttribute("aria-busy"); button.disabled = wasDisabled; };
 }
 
 const money = (value: string): string => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(value));
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${api}${path}`, init);
-  if (response.status === 204) return undefined as T;
-  const payload = await response.json().catch(() => null) as unknown;
-  if (!response.ok) throw new Error(errorDetail(payload, response.status));
-  return payload as T;
+  const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+  const done = markBusy(active);
+  try {
+    const response = await fetch(`${api}${path}`, init).catch(() => {
+      throw new Error("Could not reach the local API. Is the backend running on port 8000?");
+    });
+    if (response.status === 204) return undefined as T;
+    const payload = await response.json().catch(() => null) as unknown;
+    if (!response.ok) throw new Error(errorDetail(payload, response.status));
+    return payload as T;
+  } finally { done(); }
 }
 
 // FastAPI sends a string for our own errors and a list of field errors for 422 validation.
@@ -87,7 +124,11 @@ function renderCart(target: HTMLElement, cart: Cart): void {
     }
     target.append(bill);
   }
-  target.append(paragraph(`${cart.estimated ? "Estimated payable amount" : "Payable amount"}: ${money(cart.payable_amount)}`, "total"));
+  const total = paragraph("", "total");
+  const totalLabel = document.createElement("span"); totalLabel.textContent = cart.estimated ? "Estimated total" : "To pay";
+  const totalValue = document.createElement("span"); totalValue.textContent = money(cart.payable_amount);
+  total.replaceChildren(totalLabel, totalValue);
+  target.append(total);
   if (cart.address_label) target.append(paragraph(`Delivering to: ${cart.address_label}`));
   for (const notice of cart.notices ?? []) target.append(paragraph(notice, "warning"));
 }
@@ -127,12 +168,12 @@ async function refreshPantry(): Promise<void> {
       try {
         await apiRequest(`/api/v1/pantry/${item.id}`, { ...jsonBody({ name: name.value, quantity: quantity.value, unit: unit.value }), method: "PUT" });
         await refreshPantry();
-      } catch (error) { (document.querySelector<HTMLElement>("#pantry-results")!).textContent = error instanceof Error ? error.message : "Could not update pantry."; }
+      } catch (error) { showError((document.querySelector<HTMLElement>("#pantry-results")!), error, "Could not update pantry."); }
     });
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "secondary"; remove.textContent = "Remove";
     remove.addEventListener("click", async () => {
       try { await apiRequest(`/api/v1/pantry/${item.id}`, { method: "DELETE" }); await refreshPantry(); }
-      catch (error) { (document.querySelector<HTMLElement>("#pantry-results")!).textContent = error instanceof Error ? error.message : "Could not remove pantry item."; }
+      catch (error) { showError((document.querySelector<HTMLElement>("#pantry-results")!), error, "Could not remove pantry item."); }
     });
     const actions = document.createElement("div"); actions.className = "actions"; actions.append(save, remove);
     row.append(name, quantity, unit, actions); target.append(row);
@@ -188,6 +229,7 @@ form.addEventListener("submit", async (event) => {
   const dish = (document.querySelector<HTMLTextAreaElement>("#dish")!).value.trim();
   const recipeUrl = (document.querySelector<HTMLInputElement>("#url")!).value.trim();
   statusMessage.textContent = "Creating recipe…";
+  const done = markBusy(form.querySelector<HTMLButtonElement>("button[type=submit]"));
   try {
     const response = await fetch(`${api}/api/v1/sessions`, {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -199,8 +241,8 @@ form.addEventListener("submit", async (event) => {
     showRecipe(payload.recipe);
     statusMessage.textContent = "Review and edit the recipe below.";
   } catch (error) {
-    statusMessage.textContent = error instanceof Error ? error.message : "Could not reach the local API.";
-  }
+    showError(statusMessage, error, "Could not reach the local API.");
+  } finally { done(); }
 });
 
 document.querySelector<HTMLButtonElement>("#confirm")!.addEventListener("click", async () => {
@@ -217,7 +259,7 @@ document.querySelector<HTMLButtonElement>("#confirm")!.addEventListener("click",
     message.textContent = "Recipe confirmed.";
     showStep(document.querySelector<HTMLElement>("#pantry-card")!);
     await refreshPantry();
-  } catch (error) { message.textContent = error instanceof Error ? error.message : "Could not reach the local API."; }
+  } catch (error) { showError(message, error, "Could not reach the local API."); }
 });
 
 document.querySelector<HTMLFormElement>("#pantry-form")!.addEventListener("submit", async (event) => {
@@ -233,7 +275,7 @@ document.querySelector<HTMLFormElement>("#pantry-form")!.addEventListener("submi
     }));
     (document.querySelector<HTMLFormElement>("#pantry-form")!).reset();
     await refreshPantry();
-  } catch (error) { (document.querySelector<HTMLElement>("#pantry-results")!).textContent = error instanceof Error ? error.message : "Could not add pantry item."; }
+  } catch (error) { showError((document.querySelector<HTMLElement>("#pantry-results")!), error, "Could not add pantry item."); }
 });
 
 document.querySelector<HTMLSelectElement>("#pantry-name")!.addEventListener("change", (event) => {
@@ -252,7 +294,7 @@ async function checkPantry(assumeNone: boolean): Promise<void> {
     const missing = await apiRequest<Missing[]>(`/api/v1/sessions/${sessionId}/pantry/check`, jsonBody({ assume_none: assumeNone }));
     showPantrySummary(missing);
     showStep(document.querySelector<HTMLElement>("#shopping-card")!);
-  } catch (error) { pantryTarget.textContent = error instanceof Error ? error.message : "Pantry check failed."; }
+  } catch (error) { showError(pantryTarget, error, "Pantry check failed."); }
 }
 
 document.querySelector<HTMLButtonElement>("#check-pantry")!.addEventListener("click", () => checkPantry(false));
@@ -273,7 +315,7 @@ document.querySelector<HTMLButtonElement>("#search-products")!.addEventListener(
     productGroups = await apiRequest<ProductResults[]>(`/api/v1/sessions/${sessionId}/products/search`, jsonBody({ address_id }));
     renderProductGroup();
   } catch (error) {
-    const message = document.createElement("p"); message.className = "warning"; message.textContent = error instanceof Error ? error.message : "Product search failed."; resultTarget.append(message);
+    showError(resultTarget, error, "Product search failed.");
   }
 });
 
@@ -330,13 +372,14 @@ async function refreshSwiggyAddresses(): Promise<void> {
       const option = document.createElement("option"); option.value = address.id; option.textContent = address.label; addressSelect.append(option);
     }
     status.textContent = addresses.length ? `${addresses.length} saved address${addresses.length === 1 ? "" : "es"} loaded from Swiggy.` : "No saved Swiggy addresses found.";
-  } catch (error) { status.textContent = error instanceof Error ? error.message : "Could not load Swiggy addresses."; }
+  } catch (error) { showError(status, error, "Could not load Swiggy addresses."); }
 }
 
 document.querySelector<HTMLButtonElement>("#refresh-swiggy-addresses")!.addEventListener("click", refreshSwiggyAddresses);
 document.querySelector<HTMLSelectElement>("#retailer")!.addEventListener("change", (event) => {
   const swiggy = (event.currentTarget as HTMLSelectElement).value === "swiggy_instamart";
   document.querySelector<HTMLElement>("#swiggy-connect-panel")!.hidden = !swiggy;
+  document.querySelector<HTMLElement>("#retailer-mode")!.classList.toggle("live", swiggy);
   document.querySelector<HTMLElement>("#retailer-mode")!.textContent = swiggy
     ? "Swiggy uses your real account. Nothing in your Swiggy cart or orders changes until you approve that step."
     : "Zepto catalogue, cart and order remain mock-only.";
@@ -357,7 +400,7 @@ document.querySelector<HTMLButtonElement>("#preview-cart")!.addEventListener("cl
     const approve = document.querySelector<HTMLButtonElement>("#approve-cart")!;
     approve.textContent = currentCart.live ? "Update my Swiggy cart" : "Approve mock cart update";
     approve.hidden = false;
-  } catch (error) { message.hidden = false; message.textContent = error instanceof Error ? error.message : "Could not prepare cart review."; }
+  } catch (error) { message.hidden = false; showError(message, error, "Could not prepare cart review."); }
 });
 
 document.querySelector<HTMLElement>("#product-results")!.addEventListener("change", () => {
@@ -376,7 +419,7 @@ document.querySelector<HTMLButtonElement>("#approve-cart")!.addEventListener("cl
     (document.querySelector<HTMLButtonElement>("#approve-cart")!).disabled = true;
     for (const input of Array.from(document.querySelectorAll<HTMLInputElement>("#product-results input"))) input.disabled = true;
     await showOrderApproval(currentCart);
-  } catch (error) { status.hidden = false; status.textContent = error instanceof Error ? error.message : "Cart update failed."; }
+  } catch (error) { status.hidden = false; showError(status, error, "Cart update failed."); }
 });
 
 async function showOrderApproval(cart: Cart): Promise<void> {
@@ -399,15 +442,40 @@ async function showOrderApproval(cart: Cart): Promise<void> {
     note.textContent = live
       ? (options.length ? "No card or UPI details are entered here. UPI opens Swiggy's own payment page." : "Swiggy offered no payment method for this cart.")
       : "Checkout is simulated. No payment details are collected and no retailer order is placed.";
-  } catch (error) { note.textContent = error instanceof Error ? error.message : "Could not load payment options."; }
+  } catch (error) { showError(note, error, "Could not load payment options."); }
   (document.querySelector<HTMLElement>("#order-approval-panel")!).hidden = false;
+  setProgress(4);
   updateOrderApprovalButton();
+  document.querySelector<HTMLElement>("#order-approval-panel")!.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+
+function showResult(target: HTMLElement, title: string, detail: string): void {
+  const box = document.createElement("div"); box.className = "result-box";
+  const heading = document.createElement("h3"); heading.textContent = title;
+  box.append(heading, paragraph(detail));
+  target.replaceChildren(box);
 }
 
 function updateOrderApprovalButton(): void {
   const approved = (document.querySelector<HTMLInputElement>("#order-approval")!).checked;
   const address = (document.querySelector<HTMLTextAreaElement>("#address")!).value.trim();
-  const payment = (document.querySelector<HTMLSelectElement>("#payment-method")!).value;
+  const select = document.querySelector<HTMLSelectElement>("#payment-method")!;
+  const payment = select.value;
+  const summary = document.querySelector<HTMLElement>("#approval-summary")!;
+  summary.replaceChildren();
+  if (currentCart) {
+    const rows: [string, string][] = [
+      ["Amount", money(currentCart.payable_amount)],
+      ["Items", String(currentCart.items.reduce((sum, item) => sum + item.quantity, 0))],
+      ["Deliver to", address || "Not set"],
+      ["Pay with", select.selectedOptions[0]?.textContent ?? "Not chosen"],
+    ];
+    for (const [label, value] of rows) {
+      const term = document.createElement("dt"); term.textContent = label;
+      const detail = document.createElement("dd"); detail.textContent = value;
+      summary.append(term, detail);
+    }
+  }
   (document.querySelector<HTMLButtonElement>("#approve-order")!).disabled = !currentCart || !approved || !payment || address.length < 8;
 }
 
@@ -431,11 +499,11 @@ document.querySelector<HTMLButtonElement>("#approve-order")!.addEventListener("c
     }));
     const method = select.selectedOptions[0]?.textContent ?? select.value;
     if (order.status === "PENDING_PAYMENT" && order.payment) { showPendingPayment(order); return; }
-    status.textContent = live
-      ? `Swiggy order ${order.order_id}: ${order.status}. Payment: ${method}.${order.message ? ` ${order.message}` : ""}`
-      : `Mock order ${order.order_id}: ${order.status}. Payment: ${method}. Delivery status: ${order.delivery_status}. No real order was placed.`;
+    if (live) showResult(status, `Swiggy order ${order.order_id} placed`, `Status ${order.status}. Payment: ${method}.${order.message ? ` ${order.message}` : ""} Track it in the Swiggy app.`);
+    else showResult(status, `Mock order ${order.order_id} placed`, `Status ${order.status}. Payment: ${method}. Delivery status: ${order.delivery_status}. No real order was placed.`);
+    setProgress(5);
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : "Order approval failed.";
+    showError(status, error, "Order approval failed.");
     button.disabled = false;
   }
 });
@@ -464,13 +532,12 @@ function showPendingPayment(order: Order): void {
     try {
       const result = await apiRequest<PaymentStatus>(`/api/v1/sessions/${sessionId}/payment/status`, { method: "POST" });
       if (result.terminal) {
-        progress.textContent = result.status === "ORDER_CONFIRMED"
-          ? `Paid. Swiggy order ${result.order_id} is confirmed.`
-          : `Payment did not go through (${result.status}). ${result.message ?? ""} Check the Swiggy app before trying again.`;
+        if (result.status === "ORDER_CONFIRMED") { showResult(status, `Paid. Swiggy order ${result.order_id} is confirmed`, "Track it in the Swiggy app."); setProgress(5); }
+        else progress.textContent = `Payment did not go through (${result.status}). ${result.message ?? ""} Check the Swiggy app before trying again.`;
         check.hidden = true; return;
       }
       progress.textContent = result.message ?? "Still waiting for payment…";
-    } catch (error) { progress.textContent = error instanceof Error ? error.message : "Could not check the payment."; }
+    } catch (error) { showError(progress, error, "Could not check the payment."); }
     if (Date.now() - started < payment.max_poll_seconds * 1000) {
       timer = window.setTimeout(poll, Math.max(3, payment.poll_interval_seconds) * 1000);
     } else {
