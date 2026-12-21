@@ -60,9 +60,11 @@ def convert(quantity: Decimal, from_unit: str, to_unit: str) -> Decimal | None:
 
 
 def normalise_ingredient(item: Ingredient) -> Ingredient:
-    return item.model_copy(
-        update={"name": canonical_name(item.name), "unit": canonical_unit(item.unit)}
-    )
+    unit = canonical_unit(item.unit)
+    if unit is None and item.quantity is not None:
+        # A bare count such as "2 tomatoes" means pieces.
+        unit = "piece"
+    return item.model_copy(update={"name": canonical_name(item.name), "unit": unit})
 
 
 def scale_recipe(recipe: Recipe, servings: int) -> Recipe:

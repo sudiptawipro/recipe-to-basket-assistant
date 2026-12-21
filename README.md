@@ -65,10 +65,18 @@ python -m recipe_to_basket
 The health endpoint is `http://127.0.0.1:8000/health`. Backend checks use:
 
 ```bash
-ruff check src
+ruff check src tests
 ruff format --check src tests
 pytest
 ```
+
+Most API tests use in-memory SQLite. To also run the whole flow against the Compose Postgres database (after `alembic upgrade head`), set `TEST_DATABASE_URL`; the test removes the rows it writes:
+
+```bash
+TEST_DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/recipe_to_basket pytest
+```
+
+If `docker compose up -d db` fails because port 5432 is taken, another Postgres (for example Postgres.app or Homebrew) is already running on your Mac. Stop it, or use that server and point `DATABASE_URL` at it.
 
 Set `GEMINI_API_KEY` in the repository root `.env` to enable dish-to-recipe generation and recipe-page fallback extraction. The extension never receives this key. A recipe page with valid Recipe JSON-LD can be extracted without calling Gemini.
 

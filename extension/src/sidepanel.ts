@@ -21,12 +21,19 @@ const money = (value: string): string => new Intl.NumberFormat("en-IN", { style:
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${api}${path}`, init);
   if (response.status === 204) return undefined as T;
-  const payload = await response.json() as unknown;
-  if (!response.ok) {
-    const detail = (payload as { detail?: string }).detail;
-    throw new Error(detail ?? `Request failed (${response.status})`);
-  }
+  const payload = await response.json().catch(() => null) as unknown;
+  if (!response.ok) throw new Error(errorDetail(payload, response.status));
   return payload as T;
+}
+
+// FastAPI sends a string for our own errors and a list of field errors for 422 validation.
+function errorDetail(payload: unknown, status: number): string {
+  const detail = (payload as { detail?: unknown } | null)?.detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail.map((item) => (item as { msg?: string }).msg ?? "Invalid input").join("; ");
+  }
+  return `Request failed (${status})`;
 }
 
 function jsonBody(value: unknown): RequestInit {
@@ -77,7 +84,7 @@ async function refreshPantry(): Promise<void> {
     const save = document.createElement("button"); save.type = "button"; save.textContent = "Save";
     save.addEventListener("click", async () => {
       try {
-        await apiRequest(`/api/v1/pantry/${item.id}`, jsonBody({ name: name.value, quantity: quantity.value, unit: unit.value }));
+        await apiRequest(`/api/v1/pantry/${item.id}`, { ...jsonBody({ name: name.value, quantity: quantity.value, unit: unit.value }), method: "PUT" });
         await refreshPantry();
       } catch (error) { (document.querySelector<HTMLElement>("#pantry-results")!).textContent = error instanceof Error ? error.message : "Could not update pantry."; }
     });
@@ -101,8 +108,8 @@ form.addEventListener("submit", async (event) => {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...(dish ? { dish } : { recipe_url: recipeUrl }), servings: Number((document.querySelector<HTMLInputElement>("#servings")!).value) }),
     });
-    const payload = await response.json() as Session | { detail?: string };
-    if (!response.ok || !("recipe" in payload)) throw new Error("detail" in payload ? payload.detail : "Recipe request failed");
+    const payload = await response.json().catch(() => null) as Session | null;
+    if (!response.ok || !payload || !("recipe" in payload)) throw new Error(errorDetail(payload, response.status));
     sessionId = payload.session_id;
     showRecipe(payload.recipe);
     statusMessage.textContent = "Review and edit the recipe below.";
