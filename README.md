@@ -9,7 +9,7 @@ This is also a practical learning project for building an **agentic application 
 ## Start here
 
 1. **[Product brief](docs/PRODUCT_BRIEF.md)** — what we are building, for whom, and what is in/out of scope.
-2. **[User journey (visual HTML)](docs/USER_JOURNEY.html)** — each user action mapped to implementation and the agentic AI concept we learn.
+2. **[User journey (visual HTML)](docs/USER_JOURNEY.html)** — each user action mapped to implementation and the agentic AI concept we learn. The demo version, one step per screen with code, is [docs/demo/explainer.html](docs/demo/explainer.html).
 3. **[Technical design](docs/TECHNICAL_DESIGN.md)** — the system design Codex should follow: components, agent harness, tool contracts, MCP, database model, workflow and safety.
 4. **[Implementation plan](docs/IMPLEMENTATION_PLAN.md)** — staged build plan with acceptance criteria.
 5. **[Architecture decisions](docs/DECISIONS.md)** — agreed choices and open questions.
