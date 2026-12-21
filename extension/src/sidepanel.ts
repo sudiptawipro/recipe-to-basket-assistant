@@ -77,25 +77,29 @@ async function refreshPantry(): Promise<void> {
   target.replaceChildren();
   const items = await apiRequest<PantryItem[]>("/api/v1/pantry");
   for (const item of items) {
-    const row = document.createElement("div"); row.className = "candidate";
+    const row = document.createElement("div"); row.className = "pantry-row";
     const name = document.createElement("input"); name.value = item.name; name.setAttribute("aria-label", "Pantry ingredient");
     const quantity = document.createElement("input"); quantity.type = "number"; quantity.min = "0"; quantity.step = "any"; quantity.value = item.quantity; quantity.setAttribute("aria-label", "Pantry quantity");
     const unit = unitSelect(item.unit); unit.setAttribute("aria-label", "Pantry unit");
-    const save = document.createElement("button"); save.type = "button"; save.textContent = "Save";
+    const save = document.createElement("button"); save.type = "button"; save.className = "secondary"; save.textContent = "Save";
     save.addEventListener("click", async () => {
       try {
         await apiRequest(`/api/v1/pantry/${item.id}`, { ...jsonBody({ name: name.value, quantity: quantity.value, unit: unit.value }), method: "PUT" });
         await refreshPantry();
       } catch (error) { (document.querySelector<HTMLElement>("#pantry-results")!).textContent = error instanceof Error ? error.message : "Could not update pantry."; }
     });
-    const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "Remove";
+    const remove = document.createElement("button"); remove.type = "button"; remove.className = "secondary"; remove.textContent = "Remove";
     remove.addEventListener("click", async () => {
       try { await apiRequest(`/api/v1/pantry/${item.id}`, { method: "DELETE" }); await refreshPantry(); }
       catch (error) { (document.querySelector<HTMLElement>("#pantry-results")!).textContent = error instanceof Error ? error.message : "Could not remove pantry item."; }
     });
-    row.append(name, quantity, unit, save, remove); target.append(row);
+    const actions = document.createElement("div"); actions.className = "actions"; actions.append(save, remove);
+    row.append(name, quantity, unit, actions); target.append(row);
   }
-  if (items.length === 0) target.textContent = "Your pantry is empty. Add any ingredients you already have.";
+  if (items.length === 0) {
+    const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "Your pantry is empty. Add anything you already have, or check the recipe straight away.";
+    target.append(empty);
+  }
 }
 
 form.addEventListener("submit", async (event) => {
@@ -154,7 +158,7 @@ document.querySelector<HTMLButtonElement>("#check-pantry")!.addEventListener("cl
     const missing = await apiRequest<Missing[]>(`/api/v1/sessions/${sessionId}/pantry/check`, { method: "POST" });
     for (const item of missing) {
       const line = document.createElement("p");
-      line.textContent = item.uncertain ? `${item.name}: quantity or unit needs review.` : item.missing_quantity === "0" || Number(item.missing_quantity) <= 0 ? `${item.name}: covered by pantry.` : `${item.name}: need ${item.missing_quantity} ${item.unit ?? "(unit unknown)"}.`;
+      line.textContent = item.uncertain ? `${item.name}: quantity or unit needs review.` : item.missing_quantity === "0" || Number(item.missing_quantity) <= 0 ? `${item.name}: covered by your pantry.` : `${item.name}: need ${item.missing_quantity} ${item.unit ?? "(unit unknown)"}.`;
       if (item.uncertain) line.className = "warning";
       pantryTarget.append(line);
     }
