@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -111,6 +112,7 @@ _RUN_LABELS = [
     ("POST", r"/rewind$", "Change an earlier step"),
     ("POST", r"/handoff$", "Finish in the Swiggy app"),
     ("POST", r"/handoff/check$", "Look for the app order"),
+    ("POST", r"/retailers/swiggy/disconnect$", "Disconnect Swiggy"),
 ]
 _SESSION_IN_PATH = re.compile(r"^/api/v1/sessions/([^/]+)")
 
@@ -134,6 +136,11 @@ class RunMiddleware:
             await self.inner(scope, receive, send)
             return
         label, session_id = _run_label(scope["method"], scope["path"])
+        if label is not None and session_id is None:
+            # An action outside a session (such as signing out of Swiggy) can name the
+            # session you're looking at, so Under the hood shows it there.
+            asked = parse_qs(scope.get("query_string", b"").decode()).get("session_id", [None])[0]
+            session_id = asked if asked and re.fullmatch(r"[\w-]{1,64}", asked) else None
         if label is None:
             await self.inner(scope, receive, send)
             return
@@ -267,6 +274,38 @@ async def swiggy_callback(
 @app.get("/api/v1/retailers/swiggy/status", tags=["retailers"])
 async def swiggy_status() -> dict[str, bool]:
     return {"connected": swiggy_mcp.connected}
+
+
+class DisconnectResponse(BaseModel):
+    connected: bool
+    revoked: bool
+    message: str
+
+
+@app.post(
+    "/api/v1/retailers/swiggy/disconnect", response_model=DisconnectResponse, tags=["retailers"]
+)
+async def swiggy_disconnect() -> DisconnectResponse:
+    """Sign out of Swiggy on this backend. Nothing in your Swiggy cart or orders changes."""
+    was_connected = swiggy_mcp.connected
+    revoked = await swiggy_mcp.disconnect()
+    events.emit(
+        "approval",
+        "user",
+        "disconnected_retailer",
+        status="approved",
+        detail={"retailer": "swiggy_instamart", "revoked": revoked},
+    )
+    if not was_connected:
+        message = "Swiggy was not connected."
+    elif revoked:
+        message = "Signed out of Swiggy, and Swiggy cancelled this app's access."
+    else:
+        message = (
+            "Signed out of Swiggy: this app no longer holds your sign-in. To remove the app "
+            "from your Swiggy account too, use Swiggy's own settings."
+        )
+    return DisconnectResponse(connected=False, revoked=revoked, message=message)
 
 
 @app.get(

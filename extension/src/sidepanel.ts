@@ -242,6 +242,7 @@ async function refreshConnection(): Promise<boolean> {
     const dot = $("#swiggy-connection").querySelector(".conn-dot")!;
     dot.replaceChildren(...(connection.connected ? [iconSvg("check", 14)] : []));
     $("#shop-connected").hidden = !connection.connected;
+    $("#swiggy-disconnect").hidden = !connection.connected;
     $("#swiggy-conn-sub").hidden = !connection.connected;
     link.hidden = connection.connected;
     $("#swiggy-connect-hint").hidden = connection.connected;
@@ -284,6 +285,24 @@ function showFullAddress(): void {
 $<HTMLSelectElement>("#swiggy-address").addEventListener("change", showFullAddress);
 
 $<HTMLButtonElement>("#refresh-swiggy-addresses").addEventListener("click", () => { void refreshSwiggyAddresses(); });
+
+// Sign out of Swiggy on this backend, for example before handing the laptop to someone.
+$<HTMLButtonElement>("#swiggy-disconnect").addEventListener("click", async () => {
+  if (!window.confirm("Disconnect Swiggy? This app forgets your Swiggy sign-in. Your Swiggy cart and orders don't change, and you can connect again any time.")) return;
+  const button = $<HTMLButtonElement>("#swiggy-disconnect");
+  button.disabled = true;
+  try {
+    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
+    const result = await apiRequest<{ connected: boolean; revoked: boolean; message: string }>(`/api/v1/retailers/swiggy/disconnect${query}`, { method: "POST" });
+    const select = $<HTMLSelectElement>("#swiggy-address");
+    select.replaceChildren(new Option("Connect Swiggy to load your addresses", ""));
+    $("#address-full").textContent = "";
+    $("#swiggy-conn-sub").textContent = "";
+    await refreshConnection();
+    $("#swiggy-status").textContent = result.message;
+  } catch (error) { showError($("#swiggy-status"), error, "Could not disconnect Swiggy."); }
+  finally { button.disabled = false; }
+});
 // Coming back from the Swiggy sign-in tab refreshes the card, and loads addresses once connected.
 const syncSwiggy = async (): Promise<void> => {
   if (await refreshConnection() && !$<HTMLSelectElement>("#swiggy-address").value) await refreshSwiggyAddresses();

@@ -113,6 +113,40 @@ class SwiggyMCP:
             client_id=attempt.client_id,
         )
 
+    async def disconnect(self) -> bool:
+        """Sign out: forget the tokens now, and ask Swiggy to revoke them where it offers that.
+
+        The tokens are dropped first, whatever happens next, so nothing here can keep the
+        account connected. Revocation is best effort (RFC 7009), and only when Swiggy's own
+        OAuth metadata names a revocation endpoint. Returns whether Swiggy confirmed it.
+        """
+        tokens, self._tokens, self._attempt = self._tokens, None, None
+        if tokens is None:
+            return False
+        try:
+            async with self._client(10.0) as client:
+                meta = await client.get(f"{BASE_URL}/.well-known/oauth-authorization-server")
+                endpoint = meta.json().get("revocation_endpoint") if meta.is_success else None
+                if not isinstance(endpoint, str) or not endpoint.startswith(BASE_URL):
+                    return False
+                revoked = True
+                for value, hint in (
+                    (tokens.refresh_token, "refresh_token"),
+                    (tokens.access_token, "access_token"),
+                ):
+                    response = await client.post(
+                        endpoint,
+                        data={
+                            "token": value,
+                            "token_type_hint": hint,
+                            "client_id": tokens.client_id,
+                        },
+                    )
+                    revoked = revoked and response.is_success
+                return revoked
+        except Exception:  # noqa: BLE001 - signing out never fails; only revocation can
+            return False
+
     async def _access_token(self) -> str:
         tokens = self._tokens
         if tokens is None:
