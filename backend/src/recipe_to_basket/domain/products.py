@@ -184,21 +184,31 @@ def best_value(
 ) -> tuple[ProductCandidate, str] | None:
     """The in-stock match that covers the amount for the least spend, and why, in words."""
     options = []
+    skipped = 0
     for candidate in ranked:
+        if not candidate.available:
+            continue
         need, pack = _fit(candidate, ingredient_name, required_quantity, required_unit)
-        if not candidate.available or pack is None or pack <= 0:
+        if pack is None or pack <= 0:
+            skipped += 1  # sold in a unit we can't compare with the recipe's, e.g. grams vs pieces
             continue
         packs = candidate.recommended_quantity or 1
         options.append((candidate.unit_price * packs, pack * packs - need, candidate))
-    if not options:
-        return None
+    if not options or (skipped and len(options) == 1):
+        return None  # nothing to compare, so no pack is called best value
     spend, _, choice = min(options, key=lambda row: (row[0], row[1]))
     packs = choice.recommended_quantity or 1
     size = f"{_plain(choice.pack_quantity)} {choice.pack_unit}"
     need = f"{_plain(required_quantity)} {required_unit}"
     if convert_unit_mismatch(choice, required_unit):
         need += " (about the weight of that many)"
-    return choice, f"{packs} x {size} covers {need} for Rs {_plain(spend)}, the lowest spend"
+    # Say "lowest spend" only when every in-stock pack could be compared.
+    claim = (
+        "the lowest spend"
+        if not skipped
+        else f"the lowest spend of the packs sold by {required_unit}"
+    )
+    return choice, f"{packs} x {size} covers {need} for Rs {_plain(spend)}, {claim}"
 
 
 def _plain(value: Decimal) -> str:

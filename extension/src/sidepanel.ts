@@ -908,7 +908,7 @@ function renderProductGroup(): void {
   $<HTMLButtonElement>("#product-prev").disabled = activeProductIndex === 0;
   const last = activeProductIndex === productGroups.length - 1;
   $<HTMLButtonElement>("#product-next").disabled = last;
-  $<HTMLButtonElement>("#product-next").textContent = last ? "Last one" : `Next: ${productGroups[activeProductIndex + 1].ingredient_name}`;
+  $<HTMLButtonElement>("#product-next").textContent = last ? "Last one" : `Next: ${productGroups[activeProductIndex + 1].ingredient_name} →`;
   $<HTMLButtonElement>("#product-prev").textContent = activeProductIndex === 0 ? "Back" : `Back: ${productGroups[activeProductIndex - 1].ingredient_name}`;
   preview.hidden = false;
   preview.textContent = `Review my basket (${selectedProducts.size} of ${productGroups.length} picked)`;

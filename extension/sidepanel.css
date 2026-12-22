@@ -557,3 +557,6 @@ button.seg:hover:not(:disabled) { filter: none; color: var(--text); }
 .button-link:hover { filter: brightness(1.06); }
 #swiggy-address { width: 100%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .address-full { margin: 6px 0 0; overflow-wrap: anywhere; }
+/* Next ingredient is the main move on this step, so it is the filled accent button. */
+.product-pager #product-next.next-primary { width: auto; margin-top: 0; padding: 8px 16px; font-weight: 650; }
+.product-pager #product-next.next-primary:disabled { background: var(--panel); color: var(--muted); box-shadow: none; }
