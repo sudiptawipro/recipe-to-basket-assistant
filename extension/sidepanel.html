@@ -16,18 +16,43 @@
           <path d="M9.5 17h21l-2.2 11.2a2 2 0 0 1-2 1.6H13.7a2 2 0 0 1-2-1.6z" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" />
           <path d="M16 21v5M20 21v5M24 21v5" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" />
         </svg>
-        <div>
+        <div class="brand-text">
           <h1>Recipe to Basket</h1>
           <p>From a dish or a recipe to a basket you approve.</p>
         </div>
-        <a class="hood-link" href="internals.html" target="_blank" rel="noopener">Under the hood</a>
+        <div class="brand-actions">
+          <span id="swiggy-badge" class="conn-badge off" title="Swiggy account">Swiggy not connected</span>
+          <a class="hood-link" href="internals.html" target="_blank" rel="noopener">Under the hood</a>
+        </div>
       </header>
-      <ol id="progress" class="progress" aria-label="Progress">
-        <li class="current" aria-current="step">Dish</li><li>Recipe</li><li>Pantry</li><li>Products</li><li>Order</li>
-      </ol>
+      <nav aria-label="Steps">
+        <ol id="progress" class="progress">
+          <li><button type="button" data-step="0" aria-current="step">Dish</button></li>
+          <li><button type="button" data-step="1" disabled>Recipe</button></li>
+          <li><button type="button" data-step="2" disabled>Pantry</button></li>
+          <li><button type="button" data-step="3" disabled>Products</button></li>
+          <li><button type="button" data-step="4" disabled>Review</button></li>
+          <li><button type="button" data-step="5" disabled>Order</button></li>
+        </ol>
+      </nav>
 
       <form class="card" id="start-form">
+        <div class="hero-art" aria-hidden="true">
+          <!-- A pot with rising steam, drawn in line. The steam drifts unless motion is reduced. -->
+          <svg viewBox="0 0 240 120" width="100%" height="120">
+            <g fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path class="steam s1" d="M98 44c-6-8 6-12 0-22" />
+              <path class="steam s2" d="M120 40c-6-8 6-12 0-22" />
+              <path class="steam s3" d="M142 44c-6-8 6-12 0-22" />
+              <path d="M66 62h108v26a16 16 0 0 1-16 16H82a16 16 0 0 1-16-16z" />
+              <path d="M56 62h128M66 72H54M174 72h12" />
+              <path d="M104 62v-4a16 16 0 0 1 32 0v4" />
+            </g>
+            <g fill="var(--soft)"><circle cx="34" cy="96" r="8" /><circle cx="206" cy="92" r="10" /><circle cx="196" cy="30" r="5" /></g>
+          </svg>
+        </div>
         <div class="step-head"><span class="step-num">1</span><h2>What are you cooking?</h2></div>
+        <p class="step-hint">Type a dish, or paste a recipe link. You check every step before anything is bought.</p>
         <label for="dish">Dish idea</label>
         <textarea id="dish" placeholder="Chicken Thai green curry for four"></textarea>
         <div class="or">or</div>
@@ -37,13 +62,28 @@
         <input id="servings" type="number" min="1" max="100" value="2" />
         <button type="submit">Create recipe</button>
         <p id="status" role="status"></p>
+        <p class="wide-hint">Want more room? Drag the side panel's left edge, or <a id="open-wide" href="sidepanel.html" target="_blank" rel="noopener">open this in a wide tab</a> before you start.</p>
       </form>
 
       <section class="card" id="recipe-card" hidden>
-        <div class="step-head"><span class="step-num">2</span><h2>Check the recipe</h2></div>
-        <label for="title">Title</label><input id="title" />
-        <label for="ingredients">Ingredients, one per line</label><textarea id="ingredients"></textarea>
-        <label for="instructions">Steps, one per line</label><textarea id="instructions"></textarea>
+        <div class="recipe-hero">
+          <div id="dish-image" class="dish-image"></div>
+          <div class="recipe-hero-text">
+            <div class="step-head"><span class="step-num">2</span><h2>Check the recipe</h2></div>
+            <label for="title">Title</label><input id="title" />
+            <p id="recipe-meta" class="meta"></p>
+          </div>
+        </div>
+        <div class="section-head">
+          <h3>Ingredients</h3>
+          <button id="toggle-text" class="link-button" type="button">Edit as text</button>
+        </div>
+        <div id="ingredient-table" class="ingredient-table" role="table" aria-label="Ingredients"></div>
+        <textarea id="ingredients" class="as-text" hidden aria-label="Ingredients, one per line"></textarea>
+        <button id="add-ingredient" class="secondary" type="button">Add an ingredient</button>
+        <div class="section-head"><h3>Steps</h3></div>
+        <ol id="step-list" class="step-list"></ol>
+        <button id="add-step" class="secondary" type="button">Add a step</button>
         <button id="confirm" type="button">Confirm recipe</button>
         <p id="confirmed" role="status"></p>
       </section>
@@ -71,30 +111,54 @@
 
       <section class="card" id="shopping-card" hidden>
         <div class="step-head"><span class="step-num">4</span><h2>Pick your products</h2></div>
-        <p class="mock-label live" id="retailer-mode">Swiggy uses your real account. Nothing in your Swiggy cart or orders changes until you approve that step.</p>
         <div id="pantry-summary" class="pantry-summary" hidden></div>
-        <label for="retailer">Retailer for this basket</label>
-        <select id="retailer"><option value="swiggy_instamart">Swiggy Instamart</option><option value="zepto">Zepto</option></select>
-        <div id="swiggy-connect-panel">
-          <a class="connect-link" href="http://127.0.0.1:8000/api/v1/retailers/swiggy/connect" target="_blank" rel="noreferrer">Connect your Swiggy account</a>
-          <button id="refresh-swiggy-addresses" class="secondary wide" type="button">Refresh saved addresses</button>
-          <label for="swiggy-address">Delivery address to search near</label>
-          <select id="swiggy-address"><option value="">Connect Swiggy to load your addresses</option></select>
-          <p id="swiggy-status" role="status"></p>
+        <div class="shop-setup">
+          <div>
+            <label for="retailer">Shop</label>
+            <select id="retailer"><option value="swiggy_instamart">Swiggy Instamart</option><option value="zepto">Zepto (mock)</option></select>
+          </div>
+          <div id="swiggy-connect-panel">
+            <div id="swiggy-connection" class="conn-row">
+              <span id="swiggy-conn-text">Checking your Swiggy account…</span>
+              <a id="swiggy-connect" class="connect-link" href="http://127.0.0.1:8000/api/v1/retailers/swiggy/connect" target="_blank" rel="noreferrer">Connect Swiggy</a>
+              <button id="refresh-swiggy-addresses" class="link-button" type="button">I've connected, check again</button>
+            </div>
+            <label for="swiggy-address">Deliver to</label>
+            <select id="swiggy-address"><option value="">Connect Swiggy to load your addresses</option></select>
+            <p id="swiggy-status" role="status"></p>
+          </div>
         </div>
+        <p class="mock-label live" id="retailer-mode">Swiggy uses your real account. Nothing in your Swiggy cart or orders changes until you approve that step.</p>
         <button id="search-products" type="button">Find missing ingredients</button>
-        <div id="product-results"></div>
-        <div id="product-pager" class="product-pager" hidden>
-          <button id="product-prev" class="secondary" type="button">Back</button>
-          <span id="product-position" aria-live="polite"></span>
-          <button id="product-next" class="secondary" type="button">Next</button>
+        <div id="search-progress" class="search-progress" hidden role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span><span id="search-progress-text"></span>
         </div>
-        <button id="preview-cart" type="button" hidden>Review selected products</button>
+        <div id="product-area" hidden>
+          <div id="ingredient-chips" class="chips" aria-label="Ingredients to buy"></div>
+          <div class="product-pager top">
+            <button id="product-prev" class="secondary" type="button">Back</button>
+            <span id="product-position" aria-live="polite"></span>
+            <button id="product-next" class="secondary" type="button">Next</button>
+          </div>
+          <div id="product-results"></div>
+          <button id="preview-cart" type="button">Review my basket</button>
+        </div>
+      </section>
+
+      <section class="card" id="review-card" hidden>
+        <div class="step-head"><span class="step-num">5</span><h2>Review your basket</h2></div>
+        <p class="step-hint">What the recipe needs, next to what you picked. Nothing changes on Swiggy until you press the button below.</p>
+        <div id="compare" class="compare" role="table" aria-label="Recipe needs and your picks"></div>
         <div id="cart-preview" hidden></div>
         <button id="approve-cart" type="button" hidden>Approve mock cart update</button>
         <div id="verified-cart" hidden></div>
-        <div id="order-approval-panel" class="gate" hidden>
-          <div class="step-head"><span class="step-num">5</span><h2>Approve the order</h2></div>
+        <button id="to-order" type="button" hidden>Continue to the order</button>
+      </section>
+
+      <section class="card" id="order-card" hidden>
+        <div class="step-head"><span class="step-num">6</span><h2>Approve the order</h2></div>
+        <div id="order-approval-panel" class="gate">
+          <p id="real-order-banner" class="real-banner" hidden>This is a real Swiggy order. Your money is charged and the shop starts packing.</p>
           <label for="address">Delivery address for this approval</label>
           <textarea id="address" placeholder="Flat, building, street, area, city"></textarea>
           <label for="payment-method" id="payment-label">Mock payment method</label>
@@ -106,7 +170,18 @@
           <p id="order-status" role="status"></p>
         </div>
       </section>
+
+      <dialog id="confirm-order" class="confirm-dialog" aria-labelledby="confirm-title">
+        <h2 id="confirm-title">Place a real order?</h2>
+        <dl id="confirm-summary" class="approval-summary"></dl>
+        <p class="warning">Swiggy charges this amount and starts the delivery. This can't be undone from here; cancelling goes through Swiggy customer care.</p>
+        <div class="dialog-actions">
+          <button id="confirm-cancel" class="secondary" type="button">Go back</button>
+          <button id="confirm-place" class="danger" type="button">Yes, place the order</button>
+        </div>
+      </dialog>
     </main>
+    <script src="dist/icons.js"></script>
     <script src="dist/sidepanel.js"></script>
   </body>
 </html>
