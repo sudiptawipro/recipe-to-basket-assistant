@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Recipe to basket explainer</title>
-<meta name="claude:search" content="A slide-by-slide explainer of a recipe-to-grocery-basket agent. Each slide pairs one step of the user journey with what the backend does, the agentic design idea behind it, and a real code snippet. It ends with a hand-off to a live demo and a live internals view. Use the arrow keys or the step rail to move. Like a conference talk deck or an annotated system walkthrough.">
+<meta name="claude:search" content="A slide-by-slide explainer of a recipe-to-grocery-basket agent. Each slide pairs one step of the user journey with what the backend does, the agentic design idea behind it, and a real code snippet. It opens with the system design decisions, an end-to-end architecture diagram, a table of every tool and plain definitions of the harness and state machine. It ends with a hand-off to a live demo and a live internals view. Use the arrow keys or the step rail to move. Like a conference talk deck or an annotated system walkthrough.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -90,6 +90,28 @@ th{color:var(--muted);font-weight:600;font-size:13.5px}
 #dots button.seen span{background:color-mix(in srgb,var(--clay) 40%,var(--line))}
 #dots button.now span{background:var(--clay);height:8px}
 #pos{font-size:14px;color:var(--muted);white-space:nowrap}
+.stack{display:flex;flex-direction:column;gap:6px;margin-top:18px}
+.layer{display:grid;grid-template-columns:130px minmax(0,1.5fr) minmax(0,1fr);gap:14px;align-items:start;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 14px;font-size:15px}
+.layer .ln{font-family:var(--serif);font-weight:600;font-size:16px;color:var(--deep)}
+.layer .why{color:var(--muted);font-size:14.5px}
+.layer.hotl{background:var(--soft);border-color:transparent}
+.legend{margin:14px 0 0;padding:0;list-style:none;counter-reset:lg;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 22px}
+.legend li{counter-increment:lg;display:grid;grid-template-columns:26px minmax(0,1fr);gap:8px;font-size:15px}
+.legend li::before{content:counter(lg);width:22px;height:22px;border-radius:50%;background:var(--clay);color:#fff;font-size:12.5px;font-weight:600;display:grid;place-items:center;margin-top:1px}
+.tooltable{min-width:1000px;font-size:14px}
+.tooltable td{vertical-align:top}
+.tooltable .tool{white-space:normal}
+.tooltable tr.agentrow td{background:var(--soft)}
+.tooltable tr.gaterow td:first-child{font-weight:600;color:var(--good)}
+.tooltable tr.idle td{color:var(--muted)}
+.checks{margin:4px 0 0;padding-left:20px;font-size:15px}.checks li{margin:2px 0}
+ol.flow.ex li{font-size:15px}
+.chart{display:flex;flex-wrap:wrap;gap:6px 4px;align-items:center;margin-top:12px}
+.chart .st{font-family:var(--mono);font-size:11.5px;padding:3px 7px;border-radius:99px;background:var(--goodsoft);color:var(--good)}
+.chart .to{color:var(--muted);font-size:12px}
+.chart .gate{font-size:12px;font-weight:600;padding:3px 8px;border-radius:99px;background:var(--clay);color:#fff}
+.toolgroups{margin:10px 0 0;padding-left:18px;font-size:15px}.toolgroups li{margin:4px 0}
+@media(max-width:900px){.layer{grid-template-columns:minmax(0,1fr);gap:4px}.legend{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:900px){.grid,.cover,.three,.take{grid-template-columns:minmax(0,1fr)}body{font-size:16px}#pos{display:none}}
 @media(prefers-reduced-motion:reduce){#deck{scroll-behavior:auto}}
 </style>
@@ -116,46 +138,138 @@ th{color:var(--muted);font-weight:600;font-size:13.5px}
   </div>
 </section>
 
+<section class="slide" id="design" aria-label="System design">
+  <div class="wrap">
+    <div class="kicker">System design and approach</div>
+    <h2>Ten decisions, each made so a wrong step can't cost you money</h2>
+    <p class="lede">Start from the risks: a real account, real money, a retailer that can time out, and a model that can be wrong. Each layer below answers one of them.</p>
+    <div class="stack">
+      <div class="layer"><div class="ln">Interface</div><div><b>Chrome side panel for your steps; Under the hood tab for the internals.</b> The extension holds no logic and no tokens.</div><div class="why">You review while you shop. Secrets stay in the backend.</div></div>
+      <div class="layer"><div class="ln">Control</div><div><b>A state machine: 15 states, every move checked in Python.</b> The model never chooses the next step.</div><div class="why">The order of steps is fixed, so no bug or prompt can skip a gate.</div></div>
+      <div class="layer"><div class="ln">Approvals</div><div><b>Three gates: ingredients, cart update, order.</b> Each stores a hash of exactly what you saw. You pay on Swiggy's own page.</div><div class="why">Your yes covers one version, never a later change.</div></div>
+      <div class="layer"><div class="ln">Tools</div><div><b>A registry of 11 typed tools.</b> Each has an input and output schema, the states it may run in, and a flag if it writes.</div><div class="why">Least privilege, enforced by code rather than prompt wording.</div></div>
+      <div class="layer hotl"><div class="ln">Harness</div><div><b>One gatekeeper for every tool call:</b> 8 calls per request, timeouts, schema checks, an audit row and a live event.</div><div class="why">Limits and records live in one place. Routes never call Swiggy around it.</div></div>
+      <div class="layer hotl"><div class="ln">Agent</div><div><b>Gemini in two places:</b> recipe text into a schema, and a bounded loop that picks searches and products. The loop gets read-only tools only, 4 steps, then falls back to fixed code.</div><div class="why">Judgement where it helps, and nowhere it can spend.</div></div>
+      <div class="layer"><div class="ln">Integration</div><div><b>Retailer adapters behind one contract.</b> Swiggy Instamart over MCP with OAuth 2.1, plus a mock for Zepto. MCP is the plug-in point: a new retailer is a new adapter.</div><div class="why">Swap shops without touching the workflow. No scraping signed-in pages.</div></div>
+      <div class="layer"><div class="ln">Memory and data</div><div><b>Postgres 16 with migrations.</b> Working memory is the session row (state, recipe, cart version, approval hash). Long-term memory is the pantry table. The agent's short-term memory is its step history inside one run. Tokens stay in process memory only.</div><div class="why">Facts live in tables, not prompts. There's no vector database and no chat memory.</div></div>
+      <div class="layer"><div class="ln">Quality</div><div><b>Tests act as evals today:</b> 61 automated tests covering pure functions, a scripted model for the agent loop, a fake Swiggy server and a Postgres end-to-end run. CI runs them on every PR.</div><div class="why">Each safety rule has a test that breaks if the rule is removed. Not built yet: a scored set of real recipes with expected picks.</div></div>
+      <div class="layer"><div class="ln">Observability</div><div><b>Typed, masked events for every run,</b> streamed live and stored for replay.</div><div class="why">You can show what happened, why, and which rule applied, without logging personal data.</div></div>
+    </div>
+  </div>
+</section>
+
 <section class="slide" id="architecture" aria-label="Architecture">
   <div class="wrap">
-    <div class="kicker">The shape of the system</div>
-    <h2>Routes drive a state machine; every outside call goes through one harness</h2>
-    <p class="lede">The model does two jobs: it turns text into a recipe, and inside a bounded loop it asks the harness for read-only tools while finding products. Everything that spends or changes something is ordinary code with a typed contract, a permitted state and an audit row.</p>
-    <div class="scroll" style="margin-top:18px">
-    <svg class="diagram" viewBox="0 0 1200 430" style="min-width:820px" role="img" aria-label="Architecture diagram">
-      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
-      <rect class="node" x="10" y="150" width="190" height="110" rx="14"/>
-      <text x="28" y="186" font-weight="600">Chrome side panel</text><text x="28" y="208" class="sub">Manifest V3, TypeScript</text><text x="28" y="228" class="sub">Shows, asks, never holds</text><text x="28" y="246" class="sub">a token or a password</text>
-      <rect class="node" x="250" y="150" width="200" height="110" rx="14"/>
-      <text x="268" y="186" font-weight="600">FastAPI routes</text><text x="268" y="208" class="sub">One route per user step</text><text x="268" y="228" class="sub">Checks state, binds</text><text x="268" y="246" class="sub">approvals, commits</text>
-      <rect class="hot" x="500" y="40" width="250" height="100" rx="14"/>
-      <text x="518" y="76" font-weight="600">Workflow state machine</text><text x="518" y="98" class="sub">15 states, explicit transitions</text><text x="518" y="118" class="sub">Stored on the session row</text>
-      <rect class="hot" x="500" y="170" width="250" height="110" rx="14"/>
-      <text x="518" y="206" font-weight="600">Harness</text><text x="518" y="228" class="sub">8 calls per request, per-tool</text><text x="518" y="248" class="sub">timeouts, audit on every call</text>
-      <rect class="hot" x="500" y="310" width="250" height="100" rx="14"/>
-      <text x="518" y="346" font-weight="600">Tool registry</text><text x="518" y="368" class="sub">11 tools, each with input and</text><text x="518" y="388" class="sub">output schema and allowed states</text>
-      <rect class="node" x="800" y="170" width="190" height="110" rx="14"/>
-      <text x="818" y="206" font-weight="600">Retailer adapters</text><text x="818" y="228" class="sub">One contract: mock (Zepto)</text><text x="818" y="248" class="sub">and Swiggy Instamart</text>
-      <rect class="node" x="800" y="310" width="190" height="100" rx="14"/>
-      <text x="818" y="346" font-weight="600">Swiggy MCP client</text><text x="818" y="368" class="sub">OAuth 2.1 with PKCE, one</text><text x="818" y="388" class="sub">MCP session per batch</text>
-      <rect class="ext" x="1030" y="310" width="160" height="100" rx="14"/>
-      <text x="1046" y="346" font-weight="600">Swiggy</text><text x="1046" y="368" class="sub">mcp.swiggy.com/im</text><text x="1046" y="388" class="sub">your real account</text>
-      <rect class="ext" x="250" y="20" width="200" height="90" rx="14"/>
-      <text x="268" y="56" font-weight="600">Gemini</text><text x="268" y="78" class="sub">Recipe schema, and one</text><text x="268" y="96" class="sub">tool request per agent step</text>
-      <rect class="node" x="250" y="310" width="200" height="100" rx="14"/>
-      <text x="268" y="346" font-weight="600">Postgres 16</text><text x="268" y="368" class="sub">Sessions, pantry, matches,</text><text x="268" y="388" class="sub">tool_invocations audit</text>
-      <path class="ln" d="M200 205H246" marker-end="url(#ah)"/>
-      <path class="ln" d="M350 150V114" marker-end="url(#ah)"/>
-      <path class="ln" d="M450 190C480 190 470 100 496 92" marker-end="url(#ah)"/>
-      <path class="ln" d="M450 220H496" marker-end="url(#ah)"/>
-      <path class="ln" d="M625 280V306" marker-end="url(#ah)"/>
-      <path class="ln" d="M750 360C780 360 770 230 796 228" marker-end="url(#ah)"/>
-      <path class="ln" d="M895 280V306" marker-end="url(#ah)"/>
-      <path class="lnhot" d="M990 360H1026" marker-end="url(#ah)"/>
-      <path class="ln" d="M560 280C540 330 480 360 454 360" marker-end="url(#ah)"/>
-      <path class="ln" d="M350 260V306" marker-end="url(#ah)"/>
-      <path class="lnhot" d="M500 180C470 170 470 110 454 96" marker-end="url(#ah)"/>
+    <div class="kicker">Architecture, end to end</div>
+    <h2>One press in the side panel, followed through every part</h2>
+    <div class="scroll" style="margin-top:14px">
+    <svg class="diagram" viewBox="0 0 1200 520" style="min-width:900px" role="img" aria-label="End-to-end architecture with numbered steps">
+      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker>
+      <marker id="ahc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--clay)"/></marker></defs>
+      <text x="20" y="22" class="sub">YOUR BROWSER</text><text x="250" y="22" class="sub">BACKEND ON YOUR LAPTOP (FastAPI)</text><text x="1015" y="22" class="sub">OUTSIDE</text>
+      <rect class="node" x="20" y="40" width="180" height="96" rx="14"/>
+      <text x="36" y="70" font-weight="600">Side panel</text><text x="36" y="92" class="sub">One button per step</text><text x="36" y="110" class="sub">Shows picks, cart, bill</text>
+      <rect class="node" x="20" y="384" width="180" height="96" rx="14"/>
+      <text x="36" y="414" font-weight="600">Under the hood tab</text><text x="36" y="436" class="sub">Live lanes, refusals,</text><text x="36" y="454" class="sub">approvals, replay</text>
+      <rect class="node" x="250" y="40" width="200" height="96" rx="14"/>
+      <text x="266" y="70" font-weight="600">Route for the step</text><text x="266" y="92" class="sub">e.g. POST products/search</text><text x="266" y="110" class="sub">Opens a run for events</text>
+      <rect class="hot" x="500" y="40" width="240" height="96" rx="14"/>
+      <text x="516" y="70" font-weight="600">State machine</text><text x="516" y="92" class="sub">Is this step allowed now?</text><text x="516" y="110" class="sub">transition() or 409</text>
+      <rect class="hot" x="500" y="180" width="240" height="120" rx="14"/>
+      <text x="516" y="210" font-weight="600">Harness</text><text x="516" y="232" class="sub">Budget: 8 calls per request</text><text x="516" y="250" class="sub">State, schema, timeout checks</text><text x="516" y="268" class="sub">Audit row and live event</text>
+      <rect class="hot" x="790" y="40" width="200" height="96" rx="14"/>
+      <text x="806" y="70" font-weight="600">Agent loop</text><text x="806" y="92" class="sub">Find products only</text><text x="806" y="110" class="sub">Up to 4 model steps</text>
+      <rect class="ext" x="1015" y="40" width="165" height="96" rx="14"/>
+      <text x="1031" y="70" font-weight="600">Gemini</text><text x="1031" y="92" class="sub">Replies AgentStep:</text><text x="1031" y="110" class="sub">reason, tool, args</text>
+      <rect class="node" x="790" y="180" width="200" height="120" rx="14"/>
+      <text x="806" y="210" font-weight="600">Tool registry</text><text x="806" y="232" class="sub">11 tools with schemas,</text><text x="806" y="250" class="sub">allowed states and a</text><text x="806" y="268" class="sub">writes flag</text>
+      <rect class="node" x="790" y="340" width="200" height="96" rx="14"/>
+      <text x="806" y="370" font-weight="600">Swiggy adapter</text><text x="806" y="392" class="sub">Domain models in,</text><text x="806" y="410" class="sub">MCP tool calls out</text>
+      <rect class="ext" x="1015" y="340" width="165" height="96" rx="14"/>
+      <text x="1031" y="370" font-weight="600">Swiggy MCP</text><text x="1031" y="392" class="sub">search_products,</text><text x="1031" y="410" class="sub">update_cart, checkout</text>
+      <rect class="node" x="250" y="340" width="490" height="96" rx="14"/>
+      <text x="266" y="370" font-weight="600">Postgres 16</text><text x="266" y="392" class="sub">Session row: state, recipe, cart version, approval hash. Pantry.</text><text x="266" y="410" class="sub">approval_events, tool_invocations, agent_runs, agent_events</text>
+      <path class="ln" d="M200 88H246" marker-end="url(#ah)"/>
+      <path class="ln" d="M450 88H496" marker-end="url(#ah)"/>
+      <path class="ln" d="M350 136C350 220 420 240 496 240" marker-end="url(#ah)"/>
+      <path class="lnhot" d="M740 205C770 205 760 120 786 105" marker-end="url(#ahc)"/>
+      <path class="lnhot" d="M990 88H1011" marker-end="url(#ahc)"/>
+      <path class="ln" d="M740 270H786" marker-end="url(#ah)"/>
+      <path class="ln" d="M890 300V336" marker-end="url(#ah)"/>
+      <path class="ln" d="M990 388H1011" marker-end="url(#ah)"/>
+      <path class="ln" d="M620 300V336" marker-end="url(#ah)"/>
+      <path class="ln" d="M250 420H204" marker-end="url(#ah)"/>
+      <g id="nums"></g>
     </svg>
+    </div>
+    <ol class="legend">
+      <li><b>You press a step.</b> The side panel calls the route for it, and the route opens a run so every event belongs to your action.</li>
+      <li><b>The state machine decides if the step may happen now.</b> A wrong order returns 409 before any tool runs.</li>
+      <li><b>The route asks the harness for a tool.</b> Most steps name the tool in code, for example retailer_get_cart on Verify cart.</li>
+      <li><b>On Find products, the harness runs the agent loop.</b> Gemini replies with a reason, a tool name and arguments, and the harness offers it only retailer_search_products.</li>
+      <li><b>The harness checks the call against the registry:</b> allowed in this state, arguments fit the schema, budget left. Then it runs the call with a timeout.</li>
+      <li><b>The adapter turns the call into Swiggy MCP calls.</b> For example, retailer_add_to_cart becomes update_cart, then get_cart, in one session.</li>
+      <li><b>State, approvals and the audit are written to Postgres.</b> Each run's masked events are stored there too.</li>
+      <li><b>Events stream to the Under the hood tab as they happen,</b> over Server-Sent Events.</li>
+    </ol>
+  </div>
+</section>
+
+<section class="slide" id="tools" aria-label="Every tool">
+  <div class="wrap">
+    <div class="kicker">Every tool, when it runs and who asks for it</div>
+    <h2>The route asks for most tools; the model asks for just one</h2>
+    <p class="lede">A tool is a named function with a typed input and output that only the harness may run. Creating and confirming the recipe use no tool: the recipe comes from the page's recipe data, or from one Gemini call, and then waits for your confirmation.</p>
+    <div class="scroll" style="margin-top:16px">
+    <table class="tooltable">
+      <thead><tr><th>Your step</th><th>Tool the harness runs</th><th>Who asks</th><th>Allowed in state</th><th>Swiggy MCP call</th><th>Why it exists</th></tr></thead>
+      <tbody>
+        <tr><td>Check pantry</td><td><span class="tool">calculate_missing_ingredients</span></td><td>Route</td><td>INGREDIENTS_CONFIRMED, PANTRY_CHECKED, product discovery</td><td>None</td><td>Exact unit maths: what to buy after your pantry</td></tr>
+        <tr class="agentrow"><td>Find products</td><td><span class="tool">retailer_search_products</span></td><td><b>The model</b>, 1 to 4 steps; the route for a fallback</td><td>RETAILER_SELECTED, PRODUCTS_AWAITING_CONFIRMATION</td><td>search_products</td><td>Judgement: which name to search, which pack fits</td></tr>
+        <tr><td>Review products</td><td><span class="tool">retailer_prepare_cart</span></td><td>Route</td><td>PRODUCTS_AWAITING_CONFIRMATION</td><td>get_cart</td><td>Shows what the update would replace and changes nothing</td></tr>
+        <tr class="gaterow"><td>Update my Swiggy cart</td><td><span class="tool">retailer_add_to_cart</span> writes</td><td>Route, after your approval</td><td>PRODUCTS_CONFIRMED</td><td>update_cart, then get_cart</td><td>Replaces the cart with exactly what you approved, then reads it back</td></tr>
+        <tr><td>Verify cart</td><td><span class="tool">retailer_get_cart</span></td><td>Route</td><td>PRODUCTS_CONFIRMED to ORDER_SUBMITTED</td><td>get_cart</td><td>Catches changes you made in the Swiggy app</td></tr>
+        <tr><td>Choose payment</td><td><span class="tool">retailer_get_payment_options</span></td><td>Route</td><td>CART_VERIFIED</td><td>get_payment_options</td><td>Offers only the methods Swiggy offers</td></tr>
+        <tr class="gaterow"><td>Place order</td><td><span class="tool">retailer_checkout</span> writes</td><td>Route, after your approval</td><td>ORDER_SUBMITTED</td><td>get_orders, then checkout</td><td>One checkout only, after the cart and payment are checked again</td></tr>
+        <tr><td>Reply lost</td><td><span class="tool">retailer_get_order_status</span></td><td>Route</td><td>ORDER_SUBMITTED</td><td>get_orders</td><td>Looks up the outcome and never resends</td></tr>
+        <tr><td>Pay by UPI</td><td><span class="tool">retailer_check_payment</span></td><td>Route, polled by the panel</td><td>ORDER_SUBMITTED</td><td>check_payment_status, confirm_order</td><td>Waits for Swiggy's final answer on the payment</td></tr>
+        <tr class="idle"><td>Not used by a step yet</td><td><span class="tool">scale_recipe</span>, <span class="tool">normalise_ingredients</span></td><td>None</td><td>RECIPE_READY, INGREDIENTS_AWAITING_CONFIRMATION</td><td>None</td><td>Registered for recipe preparation. The confirm step calls the same functions directly.</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="terms" aria-label="Harness and state machine">
+  <div class="wrap">
+    <div class="kicker">Two words to know</div>
+    <h2>The harness runs the tools; the state machine decides when</h2>
+    <div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
+      <div class="box">
+        <h3>Harness</h3>
+        <p>The code around the model and the tools. It decides what may run, runs it, and records it. The model can only ask.</p>
+        <div class="label" style="margin-top:12px">Every call passes six checks</div>
+        <ol class="checks"><li>Budget: at most 8 calls in one request</li><li>The current state allows this tool</li><li>Arguments fit the tool's input schema</li><li>A timeout: 5 s by default, 90 s for a search, 60 s for checkout</li><li>The result fits the tool's output schema</li><li>An audit row and a live event, with personal data masked</li></ol>
+        <div class="label" style="margin-top:12px">Example: one Find products run</div>
+        <ol class="flow ex">
+          <li><span>The route calls <span class="tool">calculate_missing_ingredients</span>: 400 ml coconut milk to buy. Call 1 of 8.</span></li>
+          <li><span>Model step 1 asks for <span class="tool">retailer_search_products</span> for coconut milk. It is offered, the arguments fit, and the call runs (2 of 8).</span></li>
+          <li><span>Model step 2 asks for <span class="tool">retailer_checkout</span>. Refused: in RETAILER_SELECTED the model may only call retailer_search_products and finish. It is told why.</span></li>
+          <li><span>Model step 3 calls <span class="tool">finish</span> with two packs of a 200 ml product. The pick is in the search results, so it is accepted.</span></li>
+        </ol>
+      </div>
+      <div class="box">
+        <h3>State machine</h3>
+        <p>A fixed list of states and the moves allowed between them. The session row stores the current state, and <span class="tool">transition()</span> refuses any other move. Before the order is placed, you can cancel at almost every step and any error ends in FAILED. Once the order is submitted, cancelling is no longer a move: it goes through Swiggy customer care.</p>
+        <div id="chart" class="chart" aria-label="States in order, with your approvals marked"></div>
+        <div class="label" style="margin-top:12px">Example: placing the order</div>
+        <ol class="flow ex">
+          <li><span>In <span class="state">CART_VERIFIED</span> only retailer_get_cart and retailer_get_payment_options are allowed. Checkout is not.</span></li>
+          <li><span>Your approval moves the session to <span class="state">AWAITING_ORDER_APPROVAL</span>, then <span class="state">ORDER_SUBMITTED</span>, and that is saved before anything is sent.</span></li>
+          <li><span>Only then does <span class="tool">retailer_checkout</span> run, because it is allowed in ORDER_SUBMITTED alone.</span></li>
+          <li><span>A jump from PRODUCTS_AWAITING_CONFIRMATION straight to ORDER_SUBMITTED raises "Invalid workflow transition".</span></li>
+        </ol>
+      </div>
     </div>
   </div>
 </section>
@@ -166,7 +280,12 @@ th{color:var(--muted);font-weight:600;font-size:13.5px}
     <h2>The model proposes, code decides, and you approve every write</h2>
     <div class="three">
       <div class="box"><div class="big">2</div><h3>Model jobs</h3><p>Turning a dish name into a recipe with quantities and units, and, in a bounded loop, choosing which searches to run and which product to suggest. Every reply is checked against a schema before anything uses it.</p></div>
-      <div class="box"><div class="big">11</div><h3>Deterministic tools</h3><p>Scaling, unit conversion, pantry subtraction, product ranking, cart versions, approval hashes. Each one is a plain function you can unit test, wrapped as a tool with a schema.</p></div>
+      <div class="box"><div class="big">11</div><h3>Tools: plain code, no model</h3><p>A tool is a named function with a typed input and output, run only by the harness. The same input always takes the same path, and no model decides what it does.</p>
+        <ul class="toolgroups">
+          <li><b>Work out what to buy (3):</b> scale to your servings, put units in one form, subtract your pantry.</li>
+          <li><b>Read the shop (6):</b> search products, preview the cart, read the cart, list payment options, find an order, check a payment.</li>
+          <li><b>Change the shop (2):</b> update the cart and check out. Each runs only after your approval.</li>
+        </ul></div>
       <div class="box"><div class="big">4</div><h3>Human approvals</h3><p>Confirm the ingredients, approve the cart update, approve the order with its payment method, and pay on Swiggy's own page. Each approval covers one exact version of the thing approved.</p></div>
     </div>
     <p class="lede" style="margin-top:22px">Agentic does not have to mean the model drives everything. The person and the state machine choose the next step of the journey. Inside one step, product discovery, the model chooses the tools, but only from the read-only ones that step allows, and never the state.</p>
@@ -516,6 +635,11 @@ stopsSvg.innerHTML = steps.map((s, i) => {
   <text x="20" y="368" font-size="15">One order, looked up if the reply is lost</text>`;
 
 
+
+const nums = [[223,88],[473,88],[394,220],[765,160],[763,270],[1001,368],[640,318],[227,404]];
+document.getElementById("nums").innerHTML = nums.map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="11" fill="var(--clay)"/><text x="${x}" y="${y + 4.5}" text-anchor="middle" font-size="12.5" font-weight="600" style="fill:#fff">${i + 1}</text>`).join("");
+const chartStates = ["REQUEST_RECEIVED","RECIPE_READY","INGREDIENTS_AWAITING_CONFIRMATION","gate:You confirm ingredients","INGREDIENTS_CONFIRMED","PANTRY_CHECKED","RETAILER_SELECTED","PRODUCTS_AWAITING_CONFIRMATION","gate:You approve the cart","PRODUCTS_CONFIRMED","CART_UPDATED","CART_VERIFIED","AWAITING_ORDER_APPROVAL","gate:You approve the order","ORDER_SUBMITTED","ORDER_CONFIRMED"];
+document.getElementById("chart").innerHTML = chartStates.map((n, i) => (i ? '<span class="to">to</span>' : "") + (n.startsWith("gate:") ? `<span class="gate">${esc(n.slice(5))}</span>` : `<span class="st">${esc(n)}</span>`)).join("");
 const deck = document.getElementById("deck");
 const slides = [...deck.querySelectorAll(".slide")];
 const dots = document.getElementById("dots");
