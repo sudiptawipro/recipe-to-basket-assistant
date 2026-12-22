@@ -377,22 +377,60 @@ function ago(iso: string | null): string {
   return days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
 }
 
+const NOT_KEPT_KEY = "r2b.basicsNotKept";
+function notKept(): Set<string> {
+  try { return new Set(JSON.parse(localStorage.getItem(NOT_KEPT_KEY) ?? "[]") as string[]); } catch { return new Set(); }
+}
+function setNotKept(values: Set<string>): void { try { localStorage.setItem(NOT_KEPT_KEY, JSON.stringify([...values])); } catch { /* storage off: the choice lasts until the panel closes */ } }
+
+function renderBasics(): void {
+  const skip = notKept();
+  const used = new Set(recipeIngredients.map((ingredient) => kitchenBasic(ingredient.name)).filter(Boolean));
+  const target = $("#basics-chips"); target.replaceChildren();
+  for (const basic of KITCHEN_BASICS) {
+    const chip = el("button", "chip"); chip.type = "button";
+    const on = !skip.has(basic.label);
+    chip.classList.add(on ? "picked" : "none");
+    if (used.has(basic.label)) chip.classList.add("active");
+    chip.setAttribute("aria-pressed", String(on));
+    chip.title = on ? "You keep this. Tap if you don't." : "You don't keep this. Tap if you do.";
+    chip.append(ingredientIcon(basic.label, 16), el("span", undefined, basic.label));
+    if (on) chip.append(iconSvg("check", 14));
+    chip.addEventListener("click", () => {
+      const next = notKept();
+      if (next.has(basic.label)) next.delete(basic.label); else next.add(basic.label);
+      setNotKept(next);
+      // Rows for this basic follow the switch; your own answers on other rows stay.
+      recipeIngredients.forEach((ingredient, index) => {
+        if (kitchenBasic(ingredient.name) === basic.label) answers.set(index, { answer: next.has(basic.label) ? "buy" : "enough", quantity: "" });
+      });
+      void refreshPantry();
+    });
+    target.append(chip);
+  }
+}
+
 async function refreshPantry(): Promise<void> {
   try { staples = await apiRequest<Staple[]>("/api/v1/pantry"); } catch { staples = []; }
+  const skip = notKept();
   const known = new Map(staples.map((item) => [item.name.trim().toLocaleLowerCase(), item]));
   const list = $("#pantry-list"); list.replaceChildren();
   let usual = 0;
   recipeIngredients.forEach((ingredient, index) => {
     const staple = known.get(ingredient.name.trim().toLocaleLowerCase());
-    if (staple) usual++;
-    const state = answers.get(index) ?? { answer: "buy" as Answer, quantity: "" };
+    const basic = kitchenBasic(ingredient.name);
+    const isBasic = Boolean(basic && !skip.has(basic));
+    if (staple || isBasic) usual++;
+    // Basics you keep start marked "have enough"; everything else starts as "buy".
+    const state = answers.get(index) ?? { answer: (isBasic ? "enough" : "buy") as Answer, quantity: "" };
     answers.set(index, state);
     const row = el("div", "pantry-item"); row.setAttribute("role", "listitem");
-    if (staple) row.classList.add("usual");
+    if (staple || isBasic) row.classList.add("usual");
     const text = el("div", "pantry-text");
     text.append(el("strong", undefined, ingredient.name));
     const amount = ingredient.quantity === null || ingredient.quantity === undefined ? "amount not given" : `recipe needs ${plain(ingredient.quantity)} ${ingredient.unit ?? ""}`.trim();
-    text.append(el("small", undefined, staple ? `${amount} · usually have, last said ${ago(staple.last_confirmed)}` : amount));
+    const why = isBasic ? "kitchen basic" : staple ? `usually have, last said ${ago(staple.last_confirmed)}` : "";
+    text.append(el("small", undefined, why ? `${amount} · ${why}` : amount));
     const choice = el("div", "segmented"); choice.setAttribute("role", "radiogroup"); choice.setAttribute("aria-label", `Do you have ${ingredient.name}?`);
     const some = el("div", "some-amount");
     const qty = el("input"); qty.type = "number"; qty.min = "0"; qty.step = "any"; qty.value = state.quantity; qty.placeholder = "how much"; qty.setAttribute("aria-label", `How much ${ingredient.name} you have`);
@@ -416,8 +454,9 @@ async function refreshPantry(): Promise<void> {
     list.append(row);
   });
   $("#have-staples").hidden = usual === 0;
-  $("#have-staples").textContent = `I have my ${usual} usual staple${usual === 1 ? "" : "s"}`;
+  $("#have-staples").textContent = `Mark my ${usual} usual staple${usual === 1 ? "" : "s"} and basics as Have enough`;
   renderStaples();
+  renderBasics();
 }
 
 function renderStaples(): void {
@@ -438,7 +477,11 @@ function renderStaples(): void {
 
 $<HTMLButtonElement>("#have-staples").addEventListener("click", () => {
   const known = new Set(staples.map((item) => item.name.trim().toLocaleLowerCase()));
-  recipeIngredients.forEach((ingredient, index) => { if (known.has(ingredient.name.trim().toLocaleLowerCase())) answers.set(index, { answer: "enough", quantity: "" }); });
+  const skip = notKept();
+  recipeIngredients.forEach((ingredient, index) => {
+    const basic = kitchenBasic(ingredient.name);
+    if (known.has(ingredient.name.trim().toLocaleLowerCase()) || (basic && !skip.has(basic))) answers.set(index, { answer: "enough", quantity: "" });
+  });
   void refreshPantry();
 });
 
@@ -587,7 +630,11 @@ function renderProductGroup(): void {
     target.append(paragraph(isLive() ? `Not available on Swiggy here.${hidden} Skip it, or buy it elsewhere.` : `Not in the mock catalogue.${hidden}`, "not-available"));
   }
   const list = el("div", "candidates"); list.setAttribute("role", "radiogroup"); list.setAttribute("aria-label", `Products for ${item.ingredient_name}`);
-  for (const candidate of item.candidates) {
+  // One recommendation per ingredient, shown first: the AI model's pick when the agent ran,
+  // otherwise the plain-code best value. Both say why.
+  const recommendedId = item.pick_product_id ?? item.best_value_product_id ?? null;
+  const ordered = [...item.candidates].sort((a, b) => Number(b.retailer_product_id === recommendedId) - Number(a.retailer_product_id === recommendedId));
+  for (const candidate of ordered) {
     const saved = selectedProducts.get(activeProductIndex);
     const chosen = saved?.retailer_product_id === candidate.retailer_product_id;
     const option = el("label", "candidate");
@@ -606,8 +653,20 @@ function renderProductGroup(): void {
     if (!candidate.available) facts.append(el("span", "badge out", "Out of stock"));
     body.append(facts);
     const badges = el("div", "badges");
-    if (item.pick_product_id === candidate.retailer_product_id) badges.append(el("span", "badge agent", `Agent's pick${item.pick_reason ? `: ${item.pick_reason}` : ""}`));
-    if (item.best_value_product_id === candidate.retailer_product_id) badges.append(el("span", "badge value", `Best value${item.best_value_note ? `: ${item.best_value_note}` : ""}`));
+    const isRecommended = candidate.retailer_product_id === recommendedId;
+    if (isRecommended) {
+      option.classList.add("recommended");
+      const ribbon = el("div", "rec-ribbon");
+      ribbon.append(iconSvg("star", 14), el("span", undefined, "Recommended"));
+      const why = item.pick_product_id === candidate.retailer_product_id
+        ? `AI model: ${item.pick_reason ?? "best fit for the amount and price"}`
+        : item.best_value_note ? `Best value: ${item.best_value_note}` : "";
+      option.append(ribbon);
+      if (why) body.append(el("span", "rec-why", why));
+    }
+    if (item.best_value_product_id === candidate.retailer_product_id && item.pick_product_id && item.pick_product_id !== candidate.retailer_product_id) {
+      badges.append(el("span", "badge value", `Best value${item.best_value_note ? `: ${item.best_value_note}` : ""}`));
+    }
     if (badges.childElementCount) body.append(badges);
     const side = el("div", "cand-side");
     side.append(el("span", "price", money(candidate.unit_price)));
@@ -668,7 +727,7 @@ function renderCompare(): void {
       let fit = "Check the amount";
       if (needBase && haveBase && needBase[0] === haveBase[0]) fit = haveBase[1] >= needBase[1] ? (haveBase[1] > needBase[1] * 2 ? "Covers it, with plenty left" : "Covers it") : "Less than the recipe needs";
       buy.append(el("small", `fit ${fit.startsWith("Less") ? "short" : fit.startsWith("Covers") ? "ok" : ""}`, fit));
-      buy.append(el("small", "why", pick.why === "agent" ? "Agent's pick" : pick.why === "value" ? "Best value" : "Your pick"));
+      buy.append(el("small", "why", pick.why === "agent" ? "Recommended by the AI model" : pick.why === "value" ? "Recommended: best value" : "Your pick"));
       row.append(need, buy, el("span", "cmp-cost", money(cost)));
     }
     target.append(row);
