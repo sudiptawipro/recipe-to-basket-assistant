@@ -75,3 +75,19 @@ def test_best_value_covers_the_amount_for_least_spend() -> None:
     assert result.best_value_product_id == "big"
     assert result.best_value_quantity == 1
     assert result.best_value_note == "1 x 400 ml covers 400 ml for Rs 139, the lowest spend"
+
+
+def test_counted_items_are_sized_by_typical_weight() -> None:
+    # 3 onions is about 450 g, so one 500 g bag at Rs 25 covers it for less than a 1 kg bag.
+    item = {"missing_quantity": Decimal(3), "unit": "piece"}
+    result = _finish_result(
+        "onion",
+        item,
+        [
+            _candidate("bag1kg", "Fresho Onion", 1, "kg", "42"),
+            _candidate("bag500", "Fresh Onion (Pyaz)", 500, "g", "25"),
+        ],
+    )
+    assert result.best_value_product_id == "bag500"
+    assert result.best_value_quantity == 1
+    assert "about the weight" in (result.best_value_note or "")
