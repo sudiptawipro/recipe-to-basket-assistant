@@ -464,6 +464,14 @@ class PaymentOptionsOutput(BaseModel):
     options: list[PaymentOption]
 
 
+class OpenOrdersOutput(BaseModel):
+    count: int
+
+
+class FindOrderInput(BaseModel):
+    cart: RetailerCart
+
+
 class CheckPaymentInput(BaseModel):
     order_id: str
     payment_ref: dict[str, object]
@@ -534,6 +542,12 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
     async def check_payment(args: CheckPaymentInput) -> PaymentStatus:
         return await adapter.check_payment(args.order_id, args.payment_ref)
 
+    async def note_open_orders(_: NoInput) -> OpenOrdersOutput:
+        return OpenOrdersOutput(count=await adapter.note_open_orders())
+
+    async def find_app_order(args: FindOrderInput) -> OrderLookup:
+        return OrderLookup(order=await adapter.find_new_order(args.cart))
+
     registry.register(
         ToolSpec(
             "retailer_search_products",
@@ -586,6 +600,28 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
             PaymentOptionsOutput,
             frozenset({WorkflowState.CART_VERIFIED}),
             payment_options,
+            timeout_seconds=30,
+        )
+    )
+    # Read-only, for finishing in the Swiggy app: note the open orders at the hand-off, then
+    # look for the new one you placed there. Neither touches the cart or places anything.
+    registry.register(
+        ToolSpec(
+            "retailer_note_open_orders",
+            NoInput,
+            OpenOrdersOutput,
+            frozenset({WorkflowState.CART_VERIFIED}),
+            note_open_orders,
+            timeout_seconds=30,
+        )
+    )
+    registry.register(
+        ToolSpec(
+            "retailer_find_app_order",
+            FindOrderInput,
+            OrderLookup,
+            frozenset({WorkflowState.CART_VERIFIED}),
+            find_app_order,
             timeout_seconds=30,
         )
     )

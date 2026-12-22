@@ -518,3 +518,12 @@ button.seg:hover:not(:disabled) { filter: none; color: var(--text); }
   .candidate .media { width: 44px; height: 44px; }
   .cand-side { grid-column: 2 / -1; flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; padding-top: 6px; border-top: 1px dashed var(--line); }
 }
+
+/* Step 6: where to pay */
+.pay-where { border: 0; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
+.pay-where legend { font-weight: 600; margin-bottom: 6px; }
+.pay-choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-control); cursor: pointer; background: var(--card); }
+.pay-choice:has(input:checked) { border-color: var(--accent); background: var(--soft); box-shadow: 0 0 0 1px var(--accent) inset; }
+.pay-choice input { margin-top: 3px; }
+.pay-choice > span { display: grid; gap: 2px; }
+.pay-where.locked { opacity: 0.7; }

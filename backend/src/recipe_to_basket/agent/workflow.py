@@ -63,6 +63,9 @@ TRANSITIONS = {
     WorkflowState.CART_UPDATED: {WorkflowState.CART_VERIFIED, WorkflowState.FAILED},
     WorkflowState.CART_VERIFIED: {
         WorkflowState.AWAITING_ORDER_APPROVAL,
+        # You finished in the Swiggy app and a read-only lookup found that order. This app
+        # sent no checkout, so there is no order approval or submission to pass through.
+        WorkflowState.ORDER_CONFIRMED,
         WorkflowState.FAILED,
         WorkflowState.CANCELLED,
     },

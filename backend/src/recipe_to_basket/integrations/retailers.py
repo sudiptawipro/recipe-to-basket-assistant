@@ -40,6 +40,11 @@ class RetailerAdapter(Protocol):
 
     async def check_payment(self, order_id: str, payment_ref: dict) -> PaymentStatus: ...
 
+    # Finishing in the retailer's own app: note the open orders now, find the new one later.
+    async def note_open_orders(self) -> int: ...
+
+    async def find_new_order(self, cart: RetailerCart) -> OrderResult | None: ...
+
 
 class MockRetailerAdapter:
     """Local fixtures only. This adapter never connects to a retailer account."""
@@ -212,6 +217,13 @@ class MockRetailerAdapter:
         self, approval_id: str, cart: RetailerCart | None = None
     ) -> OrderResult | None:
         return self._orders_by_approval.get(approval_id)
+
+    async def note_open_orders(self) -> int:
+        return 0
+
+    async def find_new_order(self, cart: RetailerCart) -> OrderResult | None:
+        # There is no mock retailer app to finish in, so no order ever appears there.
+        return None
 
     async def check_payment(self, order_id: str, payment_ref: dict) -> PaymentStatus:
         return PaymentStatus(

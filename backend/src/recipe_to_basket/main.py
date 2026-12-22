@@ -89,6 +89,8 @@ _RUN_LABELS = [
     ("POST", r"/order/approve$", "Place order"),
     ("POST", r"/payment/status$", "Check payment"),
     ("POST", r"/rewind$", "Change an earlier step"),
+    ("POST", r"/handoff$", "Finish in the Swiggy app"),
+    ("POST", r"/handoff/check$", "Look for the app order"),
 ]
 _SESSION_IN_PATH = re.compile(r"^/api/v1/sessions/([^/]+)")
 
@@ -617,7 +619,7 @@ _REWIND_STATE = {
 
 
 @app.post("/api/v1/sessions/{session_id}/rewind", response_model=RecipeSession, tags=["sessions"])
-def rewind_session(
+async def rewind_session(
     session_id: str, request: RewindRequest, db: Session = Depends(get_db)
 ) -> RecipeSession:
     """Reopen an earlier step. Everything decided after it is cleared, approvals included,
@@ -626,6 +628,18 @@ def rewind_session(
     row = db.get(ShoppingSessionRow, session_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Session not found")
+    if row.state == WorkflowState.CART_VERIFIED.value and (row.payment_ref or {}).get("handoff"):
+        # The cart was handed to the Swiggy app. If you already ordered there, going back
+        # would let a second cart update and order follow, so look first.
+        placed = await _app_order(_harness(db, row, dict(row.payment_ref or {})), row)
+        if placed is not None:
+            _record_app_order(row, placed)
+            db.commit()
+            raise HTTPException(
+                status_code=409,
+                detail=f"You already placed this order in the Swiggy app (order "
+                f"{placed.order_id}), so this step can't be changed now.",
+            )
     try:
         target = rewind(WorkflowState(row.state), _REWIND_STATE[request.to])
     except ValueError as error:
@@ -1237,6 +1251,18 @@ async def approve_order(
         raise HTTPException(
             status_code=409, detail="Read back and verify the cart before checkout approval"
         )
+    if memory.get("handoff"):
+        # You chose to finish in the Swiggy app earlier. Look for that order before any
+        # checkout, so changing your mind can never pay twice.
+        placed = await _app_order(harness, session)
+        if placed is not None:
+            _record_app_order(session, placed)
+            db.commit()
+            raise HTTPException(
+                status_code=409,
+                detail=f"You already placed this order in the Swiggy app (order "
+                f"{placed.order_id}). No second order was sent.",
+            )
     cart = await _read_cart(harness, session, session.cart_version, _snapshot(session))
     if cart is None:
         raise HTTPException(
@@ -1321,7 +1347,9 @@ async def approve_order(
         if found is None:
             session.state = WorkflowState.CART_VERIFIED.value
             session.approval_hash = None
-            session.payment_ref = None
+            # Keep a hand-off and its order snapshot; drop anything from this checkout.
+            kept = {k: memory[k] for k in ("handoff", "orders_before") if memory.get("handoff")}
+            session.payment_ref = kept or None
             db.commit()
             raise HTTPException(
                 status_code=502,
@@ -1361,6 +1389,153 @@ def _order_response(session: ShoppingSessionRow, result: OrderResult) -> OrderRe
         delivery_status=result.delivery_status,
         payment=result.payment,
         message=result.message,
+    )
+
+
+# ---- finishing in the Swiggy app instead of paying here -------------------------------------
+
+
+class HandoffResponse(BaseModel):
+    retailer: Retailer
+    cart: RetailerCart
+    handed_at: str
+    message: str
+
+
+class HandoffCheckResponse(BaseModel):
+    found: bool
+    order: OrderResponse | None = None
+    message: str
+
+
+async def _app_order(harness: Harness, session: ShoppingSessionRow) -> OrderResult | None:
+    cart = _snapshot(session)
+    if cart is None:
+        return None
+    lookup = await harness.call(
+        "retailer_find_app_order", {"cart": cart}, WorkflowState(session.state)
+    )
+    return lookup.order
+
+
+def _record_app_order(session: ShoppingSessionRow, result: OrderResult) -> None:
+    session.order_id = result.order_id
+    session.order_status = "PLACED_IN_SWIGGY_APP"
+    session.state = transition(WorkflowState.CART_VERIFIED, WorkflowState.ORDER_CONFIRMED).value
+    events.emit(
+        "approval",
+        "user",
+        "placed_in_retailer_app",
+        status="approved",
+        detail={"order_id": result.order_id},
+    )
+
+
+@app.post("/api/v1/sessions/{session_id}/handoff", response_model=HandoffResponse, tags=["orders"])
+async def hand_off_to_app(session_id: str, db: Session = Depends(get_db)) -> HandoffResponse:
+    """Stop here and finish in the Swiggy app. The verified cart is already in your Swiggy
+    account, so this only re-reads it and notes your open orders. No checkout is sent."""
+    session = db.get(ShoppingSessionRow, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if session.state != WorkflowState.CART_VERIFIED.value or not session.cart_version:
+        raise HTTPException(status_code=409, detail="Verify the cart before handing it over")
+    memory = dict(session.payment_ref or {})
+    harness = _harness(db, session, memory)
+    stored = _snapshot(session)
+    cart = await _read_cart(harness, session, session.cart_version, stored)
+    if cart is None:
+        raise HTTPException(status_code=502, detail="Retailer cart could not be read back")
+    if (
+        stored is None
+        or cart.cart_version != session.cart_version
+        or (cart.payable_amount != stored.payable_amount)
+    ):
+        session.cart_snapshot = cart.model_dump(mode="json")
+        session.cart_version = cart.cart_version
+        session.state = WorkflowState.CART_UPDATED.value
+        session.approval_hash = None
+        db.commit()
+        raise HTTPException(
+            status_code=409, detail="Cart changed; review the new cart before handing it over"
+        )
+    await harness.call("retailer_note_open_orders", {}, WorkflowState(session.state))
+    first = memory.get("handoff") or {
+        "to": "retailer_app",
+        "at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "cart_version": session.cart_version,
+    }
+    memory["handoff"] = first
+    session.payment_ref = memory
+    if first["cart_version"] == session.cart_version and "recorded" not in first:
+        first["recorded"] = True
+        _record_approval(
+            db,
+            session.id,
+            "handed_to_retailer_app",
+            session.cart_version,
+            {"amount": str(cart.payable_amount)},
+        )
+    db.commit()
+    live = bool(cart.live)
+    return HandoffResponse(
+        retailer=Retailer(session.selected_retailer),
+        cart=cart,
+        handed_at=first["at"],
+        message=(
+            "Your Swiggy cart holds these items now. Open the Swiggy app, check the cart, "
+            "choose how to pay there and place the order. This app places nothing."
+            if live
+            else "Simulated: there is no mock Swiggy app, so no order will appear."
+        ),
+    )
+
+
+@app.post(
+    "/api/v1/sessions/{session_id}/handoff/check",
+    response_model=HandoffCheckResponse,
+    tags=["orders"],
+)
+async def check_app_order(session_id: str, db: Session = Depends(get_db)) -> HandoffCheckResponse:
+    """Read-only: has the order you were going to place in the Swiggy app arrived?"""
+    session = db.get(ShoppingSessionRow, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    retailer = Retailer(session.selected_retailer) if session.selected_retailer else None
+    if session.order_id and retailer is not None:
+        return HandoffCheckResponse(
+            found=True,
+            order=OrderResponse(
+                order_id=session.order_id,
+                status=session.order_status or "UNKNOWN",
+                retailer=retailer,
+                delivery_status="PLACED",
+            ),
+            message="This order is already recorded.",
+        )
+    memory = dict(session.payment_ref or {})
+    if session.state != WorkflowState.CART_VERIFIED.value or not memory.get("handoff"):
+        raise HTTPException(status_code=409, detail="This cart was not handed to the Swiggy app")
+    harness = _harness(db, session, memory)
+    placed = await _app_order(harness, session)
+    if placed is None or retailer is None:
+        db.commit()  # keeps the SQLite audit row; nothing else changed
+        return HandoffCheckResponse(
+            found=False,
+            message="No new Swiggy order yet. Place it in the Swiggy app, then look again.",
+        )
+    _record_app_order(session, placed)
+    db.commit()
+    return HandoffCheckResponse(
+        found=True,
+        order=OrderResponse(
+            order_id=placed.order_id,
+            status=session.order_status,
+            retailer=retailer,
+            delivery_status=placed.delivery_status,
+            message=placed.message,
+        ),
+        message="Found the order you placed in the Swiggy app.",
     )
 
 

@@ -36,6 +36,7 @@ Every step below that changes something waits for your own click. A Swiggy order
 7. For UPI, the panel opens Swiggy's own payment page. Pay there, and the panel checks the status by itself.
 8. If the panel says the outcome is unknown, do not press again. Open **Orders** in the Swiggy app first. The app never resends a checkout.
 9. To cancel, use Swiggy customer care in the Swiggy app. This project does not cancel orders.
+10. To pay in the Swiggy app instead, choose **Finish in the Swiggy app** on the Order step and press **I'll finish in the Swiggy app**. Nothing is sent to checkout. Place the order in the Swiggy app, then press **Look for my order**, which only reads your Swiggy orders.
 
 ## Zepto
 

@@ -16,6 +16,7 @@ The official Swiggy Instamart reference lists `search_products`, `update_cart`, 
 4. Payment options are only those `get_payment_options` returns. The order approval binds the cart version, amount, address id and the chosen option; the option is re-checked against a fresh list right before checkout.
 5. Before `checkout`, the adapter records the active Instamart orders. `confirmDuplicate` is never sent and checkout is never retried. If the reply is lost, the app looks for a new active order with the same total that was not there before; if none is found the session stays submitted and asks you to check the Swiggy app.
 6. UPI returns `PENDING_PAYMENT` with Swiggy's own payment page. The side panel polls `check_payment_status`; `confirm_order` is called only after a terminal success that Swiggy did not confirm by itself.
+7. Finishing in the Swiggy app instead: the verified cart is already in the user's Swiggy account, so the app re-reads it, records the active orders with `get_orders`, and stops. No `checkout` is sent. A later read-only `get_orders` finds the new active order (same total preferred; another total is shown with a note). Paying here or going back afterwards first runs that lookup and refuses if the order exists.
 
 Assumption to verify on the first live run: the polling interval field names in Swiggy's checkout reply are not documented, so the app falls back to every 5 seconds for up to 5 minutes. See [CONNECTOR_SETUP.md](CONNECTOR_SETUP.md) for the learner walkthrough.
 
