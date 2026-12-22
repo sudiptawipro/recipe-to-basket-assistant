@@ -607,7 +607,7 @@ def _finish_result(
     unique = list({c.retailer_product_id: c for c in candidates}.values())
     ranked = rank_product_candidates(unique, name, item["missing_quantity"], item["unit"])
     matching = sum(1 for c in unique if match_score(name, f"{c.brand or ''} {c.display_name}"))
-    value = best_value(ranked, item["missing_quantity"], item["unit"])
+    value = best_value(ranked, item["missing_quantity"], item["unit"], name)
     return IngredientProductResults(
         ingredient_name=name,
         missing_quantity=item["missing_quantity"],

@@ -123,3 +123,38 @@ def simpler_query(ingredient_name: str) -> str | None:
     if query and query != " ".join(meaningful):
         return query
     return None
+
+
+# Rough weight of one piece or clove, so "1 onion" can be compared with a 1 kg pack.
+# Used only to size packs and find the best value; the amount you approve is still yours.
+TYPICAL_GRAMS = {
+    "kanda": 150,
+    "tomato": 100,
+    "alu": 150,
+    "carrot": 80,
+    "lahsun": 5,
+    "adrak": 30,
+    "chilli": 5,
+    "lemon": 60,
+    "lime": 40,
+    "capsicum": 150,
+    "cucumber": 250,
+    "banana": 120,
+    "apple": 180,
+    "egg": 55,
+    "aubergine": 250,
+    "shallot": 30,
+}
+
+
+def approx_grams(ingredient_name: str, quantity, unit: str):
+    """The quantity in grams for a counted item, or None when no typical weight is known."""
+    from decimal import Decimal as D
+
+    if unit not in {"piece", "clove"}:
+        return None
+    head = main_word(ingredient_name)
+    if unit == "clove":
+        head = "lahsun"
+    grams = TYPICAL_GRAMS.get(head or "")
+    return D(grams) * D(quantity) if grams else None
