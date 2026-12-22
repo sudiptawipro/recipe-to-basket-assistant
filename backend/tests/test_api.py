@@ -1,3 +1,4 @@
+import json
 from collections.abc import Generator
 from decimal import Decimal
 
@@ -454,3 +455,49 @@ def test_harness_refuses_retailer_tools_outside_their_stage() -> None:
                 WorkflowState.PRODUCTS_AWAITING_CONFIRMATION,
             )
         )
+
+
+CLIPPED_JSONLD = json.dumps(
+    {
+        "@type": "Recipe",
+        "name": "Easy chicken curry",
+        "recipeYield": "4",
+        "recipeIngredient": ["1 onion, thinly sliced", "3 garlic cloves, crushed", "1 tsp salt"],
+        "recipeInstructions": ["Fry the onion.", "Add the garlic."],
+        "image": "https://img.example/curry.jpg",
+    }
+)
+
+
+def test_clipped_page_and_changing_an_earlier_step(client: TestClient) -> None:
+    created = client.post(
+        "/api/v1/sessions",
+        json={"clipped": {"url": "https://recipes.example/curry", "jsonld": [CLIPPED_JSONLD]}},
+    )
+    assert created.status_code == 201, created.text
+    sid = created.json()["session_id"]
+    recipe = created.json()["recipe"]
+    assert [item["name"] for item in recipe["ingredients"]] == ["onion", "garlic", "salt"]
+    assert recipe["image_url"] == "https://img.example/curry.jpg"
+    # Nothing to go back to yet.
+    assert client.post(f"/api/v1/sessions/{sid}/rewind", json={"to": "recipe"}).status_code == 409
+    client.post(f"/api/v1/sessions/{sid}/recipe/confirm", json={"recipe": recipe})
+    client.post(f"/api/v1/sessions/{sid}/pantry/check", json={"have": [{"name": "salt"}]})
+    back = client.post(f"/api/v1/sessions/{sid}/rewind", json={"to": "recipe"})
+    assert back.status_code == 200
+    assert back.json()["state"] == "INGREDIENTS_AWAITING_CONFIRMATION"
+    # The pantry answers went with it, so the recipe can be confirmed and checked again.
+    assert (
+        client.post(f"/api/v1/sessions/{sid}/recipe/confirm", json={"recipe": recipe}).status_code
+        == 200
+    )
+    again = client.post(f"/api/v1/sessions/{sid}/pantry/check").json()
+    assert {item["name"]: item["enough"] for item in again}["salt"] is False
+
+
+def test_a_clip_needs_exactly_one_source(client: TestClient) -> None:
+    both = client.post(
+        "/api/v1/sessions",
+        json={"dish": "dal tadka", "clipped": {"url": "https://recipes.example/x", "jsonld": []}},
+    )
+    assert both.status_code == 422

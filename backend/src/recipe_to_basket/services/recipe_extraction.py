@@ -71,9 +71,17 @@ def parse_jsonld_recipe(html: str, source_url: str) -> Recipe | None:
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
-    for node in soup.select('script[type="application/ld+json"]'):
+    blocks = [
+        node.string or node.get_text() for node in soup.select('script[type="application/ld+json"]')
+    ]
+    return parse_jsonld_blocks(blocks, source_url)
+
+
+def parse_jsonld_blocks(blocks: list[str], source_url: str | None) -> Recipe | None:
+    """The first schema.org Recipe in a list of JSON-LD texts, read as data only."""
+    for block in blocks:
         try:
-            data = json.loads(node.string or node.get_text())
+            data = json.loads(block)
         except (json.JSONDecodeError, TypeError):
             continue
         data = data.get("@graph", data) if isinstance(data, dict) else data

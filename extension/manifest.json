@@ -3,9 +3,21 @@
   "name": "Recipe-to-Basket Assistant",
   "version": "0.1.0",
   "description": "Turn a dish idea or recipe into a basket ready for your review.",
-  "permissions": ["sidePanel"],
-  "host_permissions": ["http://127.0.0.1:8000/*"],
-  "background": { "service_worker": "dist/service_worker.js" },
-  "action": { "default_title": "Open Recipe-to-Basket Assistant" },
-  "side_panel": { "default_path": "sidepanel.html" }
+  "permissions": [
+    "sidePanel",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*"
+  ],
+  "background": {
+    "service_worker": "dist/service_worker.js"
+  },
+  "action": {
+    "default_title": "Open Recipe-to-Basket Assistant"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  }
 }

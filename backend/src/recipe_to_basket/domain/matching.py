@@ -85,6 +85,57 @@ DESCRIBING = {
     "leaf",
     "stick",
 }
+# Words that turn a fresh ingredient into a different product: "onion" is not onion powder,
+# "garlic" is not ginger garlic paste, "tomato" is not ketchup. A product with one of these
+# matches only when the ingredient itself says it.
+MADE_INTO = {
+    "powder",
+    "paste",
+    "sauce",
+    "ketchup",
+    "chips",
+    "crisps",
+    "pickle",
+    "achar",
+    "puree",
+    "flakes",
+    "rings",
+    "seasoning",
+    "masala",
+    "juice",
+    "drink",
+    "chocolate",
+    "biscuit",
+    "cookie",
+    "cake",
+    "candy",
+    "noodle",
+    "soup",
+    "mix",
+    "instant",
+    "oil",
+    "vinegar",
+    "jam",
+    "spread",
+    "essence",
+    "extract",
+    "syrup",
+    "namkeen",
+    "bhujia",
+    "papad",
+    "dip",
+    "flour",
+    "bran",
+    "sweet",
+    "fried",
+    "dehydrated",
+    "granule",
+    "cube",
+    "cream",
+    "shampoo",
+    "soap",
+    "toothpaste",
+}
 MATCH = Decimal("1.00")
 CLOSE = Decimal("0.80")
 
@@ -107,6 +158,9 @@ def match_score(ingredient_name: str, product_name: str) -> Decimal:
     if head is None:
         head = wanted[-1] if wanted else None
     if head is None or head not in found:
+        return Decimal(0)
+    made_into = {CANON.get(w, w) for w in MADE_INTO}
+    if any(w in made_into and w not in set(wanted) for w in found):
         return Decimal(0)
     meaningful = [w for w in wanted if w not in DESCRIBING]
     if any(w not in found for w in meaningful):

@@ -67,11 +67,64 @@ function applyLock(index: number): void {
   for (const control of Array.from(card.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement | HTMLSelectElement>("input, button, textarea, select"))) {
     if (!control.closest(".keep-live")) control.disabled = true;
   }
-  const note = paragraph("You already confirmed this step, so it is shown read-only. The workflow only moves forward. ", "lock-note keep-live");
+  const note = paragraph("You already confirmed this step. ", "lock-note keep-live");
+  const target = REWIND_FOR_STEP[index];
+  if (target && !lockedSteps.has(5)) {
+    const change = el("button", "link-button", "Change this step"); change.type = "button";
+    change.addEventListener("click", () => { void changeStep(index, target); });
+    note.append(change, document.createTextNode(" · "));
+  }
   const restart = el("button", "link-button", "Start a new basket"); restart.type = "button";
   restart.addEventListener("click", () => { if (window.confirm("Start a new basket? This one stays as it is on Swiggy.")) window.location.reload(); });
   note.append(restart);
   (card.querySelector(".step-head") ?? card.firstElementChild)?.after(note);
+}
+
+// Steps you can reopen, and what the server resets. The order can't be reopened once sent.
+const REWIND_FOR_STEP: Record<number, "recipe" | "pantry" | "products"> = { 1: "recipe", 2: "pantry", 3: "products", 4: "products" };
+const REWIND_WARNING: Record<string, string> = {
+  recipe: "Change the recipe? Your pantry answers, product picks and cart review are cleared, and each needs your approval again. Your Swiggy cart only changes when you approve a new cart.",
+  pantry: "Change the pantry check? Your product picks and cart review are cleared, and each needs your approval again. Your Swiggy cart only changes when you approve a new cart.",
+  products: "Change your product picks? The cart review and order approval are cleared. Your Swiggy cart only changes when you approve the new cart.",
+};
+
+function unlockFrom(index: number): void {
+  for (let i = index; i < steps.length; i++) {
+    lockedSteps.delete(i);
+    const card = $(`#${steps[i]}`);
+    card.classList.remove("locked");
+    card.querySelector(".lock-note")?.remove();
+    card.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement | HTMLSelectElement>("input, button, textarea, select").forEach((control) => { control.disabled = false; });
+  }
+  furthestStep = index;
+}
+
+async function changeStep(stepIndex: number, target: "recipe" | "pantry" | "products"): Promise<void> {
+  if (!window.confirm(REWIND_WARNING[target])) return;
+  try {
+    await apiRequest<Session>(`/api/v1/sessions/${sessionId}/rewind`, jsonBody({ to: target }));
+  } catch (error) { showError($(`#${steps[stepIndex]}`).querySelector(".lock-note") as HTMLElement ?? $("#status"), error, "Could not reopen that step."); return; }
+  currentCart = null; cartSelections = [];
+  $("#cart-preview").hidden = true; $("#verified-cart").hidden = true; $("#to-order").hidden = true;
+  $<HTMLButtonElement>("#approve-cart").hidden = true;
+  $<HTMLSelectElement>("#payment-method").replaceChildren();
+  $<HTMLInputElement>("#order-approval").checked = false;
+  $("#order-status").replaceChildren();
+  if (target === "recipe") {
+    unlockFrom(1);
+    productGroups = []; selectedProducts.clear(); $("#product-area").hidden = true; $("#pantry-summary").hidden = true;
+    if (currentRecipe) showRecipe(currentRecipe); else showStepIndex(1);
+  } else if (target === "pantry") {
+    unlockFrom(2);
+    productGroups = []; selectedProducts.clear(); $("#product-area").hidden = true; $("#pantry-summary").hidden = true;
+    showStepIndex(2);
+    await refreshPantry();
+  } else {
+    unlockFrom(3);
+    showStepIndex(3);
+    renderProductGroup();
+  }
+  setProgress(steps.indexOf(target === "recipe" ? "recipe-card" : target === "pantry" ? "pantry-card" : "shopping-card"));
 }
 
 for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>("#progress button"))) {
@@ -215,15 +268,66 @@ $<HTMLSelectElement>("#retailer").addEventListener("change", (event) => {
     : "Zepto catalogue, cart and order remain mock-only.";
 });
 
-// ---- Step 1: dish
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const dish = $<HTMLTextAreaElement>("#dish").value.trim();
-  const recipeUrl = $<HTMLInputElement>("#url").value.trim();
-  statusMessage.textContent = recipeUrl && !dish ? "Reading the recipe page…" : "Writing a recipe for your dish…";
-  const done = markBusy(form.querySelector<HTMLButtonElement>("button[type=submit]"));
+// ---- Step 1: three ways in. Clip the open page, paste a link, or describe a dish.
+const SAMPLE_PATH = "sample-recipe.html";
+const hasChrome = typeof chrome !== "undefined" && Boolean(chrome.tabs) && Boolean(chrome.runtime?.getURL);
+const extensionUrl = (path: string): string => (hasChrome ? chrome.runtime.getURL(path) : path);
+let activeTab: { id?: number; url?: string; title?: string } | null = null;
+
+function isSample(url?: string): boolean { return Boolean(url) && url!.startsWith(extensionUrl(SAMPLE_PATH)); }
+
+async function refreshClipTarget(): Promise<void> {
+  const target = $("#clip-target");
+  const button = $<HTMLButtonElement>("#clip-page");
+  if (!hasChrome) { target.textContent = "Clipping works inside Chrome."; button.disabled = true; return; }
+  try { [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); } catch { activeTab = null; }
+  const url = activeTab?.url;
+  if (url && (isSample(url) || /^https?:\/\//.test(url))) {
+    const where = isSample(url) ? "the sample recipe" : new URL(url).hostname.replace(/^www\./, "");
+    target.textContent = `${activeTab?.title || "This page"} · ${where}`;
+    button.disabled = sessionId !== "";
+  } else {
+    // Chrome shows the panel a tab's address only after you click the extension's icon on it.
+    target.textContent = "Open a recipe page, then click the Recipe to Basket icon on that tab so the panel may read it.";
+    button.disabled = true;
+  }
+}
+
+if (hasChrome) {
+  chrome.tabs.onActivated.addListener(() => { void refreshClipTarget(); });
+  chrome.tabs.onUpdated.addListener((_id, change) => { if (change.status === "complete" || change.url) void refreshClipTarget(); });
+}
+window.addEventListener("focus", () => { void refreshClipTarget(); });
+void refreshClipTarget();
+
+const jsonldIn = (doc: Document | ParentNode): string[] =>
+  Array.from(doc.querySelectorAll('script[type="application/ld+json"]')).map((node) => (node.textContent ?? "").slice(0, 200_000)).slice(0, 12);
+
+async function sampleClip(): Promise<{ url: null; title: string; jsonld: string[] }> {
+  const text = await (await fetch(extensionUrl(SAMPLE_PATH))).text();
+  return { url: null, title: "Home-style chicken curry (sample)", jsonld: jsonldIn(new DOMParser().parseFromString(text, "text/html")) };
+}
+
+// Reads only the page's schema.org data blocks, as text. Nothing on the page is run or sent.
+async function tabClip(tab: { id?: number; url?: string; title?: string }): Promise<{ url: string; title: string | null; jsonld: string[] }> {
+  let jsonld: string[] = [];
+  if (tab.id !== undefined && chrome.scripting) {
+    try {
+      const [result] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map((node) => (node.textContent ?? "").slice(0, 200_000)).slice(0, 12),
+      });
+      jsonld = (result?.result as string[] | undefined) ?? [];
+    } catch { jsonld = []; } // the backend fetches the page instead
+  }
+  return { url: tab.url!, title: tab.title ?? null, jsonld };
+}
+
+async function startSession(body: Record<string, unknown>, button: HTMLButtonElement | null, waiting: string): Promise<void> {
+  statusMessage.textContent = waiting;
+  const done = markBusy(button);
   try {
-    const payload = await apiRequest<Session>("/api/v1/sessions", jsonBody({ ...(dish ? { dish } : { recipe_url: recipeUrl }), servings: Number($<HTMLInputElement>("#servings").value) }));
+    const payload = await apiRequest<Session>("/api/v1/sessions", jsonBody({ ...body, servings: Number($<HTMLInputElement>("#servings").value) }));
     sessionId = payload.session_id;
     done();
     statusMessage.textContent = "";
@@ -233,6 +337,27 @@ form.addEventListener("submit", async (event) => {
     done();
     showError(statusMessage, error, "Could not reach the local API.");
   }
+}
+
+$<HTMLButtonElement>("#clip-page").addEventListener("click", async (event) => {
+  const button = event.currentTarget as HTMLButtonElement;
+  if (!activeTab?.url) return;
+  const clipped = isSample(activeTab.url) ? await sampleClip() : await tabClip(activeTab);
+  await startSession({ clipped }, button, `Reading ${clipped.title ?? "the page"}…`);
+});
+
+$<HTMLButtonElement>("#use-sample").addEventListener("click", async (event) => {
+  await startSession({ clipped: await sampleClip() }, event.currentTarget as HTMLButtonElement, "Reading the sample recipe…");
+});
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const dish = $<HTMLTextAreaElement>("#dish").value.trim();
+  const recipeUrl = $<HTMLInputElement>("#url").value.trim();
+  if (!dish && !recipeUrl) { showError(statusMessage, new Error("Clip a page, paste a recipe link, or describe a dish."), ""); return; }
+  const button = form.querySelector<HTMLButtonElement>("button[type=submit]");
+  if (recipeUrl) await startSession({ recipe_url: recipeUrl }, button, "Reading the recipe page…");
+  else await startSession({ dish }, button, "Writing a recipe for your dish…");
 });
 
 // ---- Step 2: recipe, as an editable table and a numbered list of steps
@@ -646,7 +771,8 @@ function renderProductGroup(): void {
     else media.append(ingredientIcon(item.ingredient_name, 26));
     const body = el("div", "cand-body");
     if (candidate.brand) body.append(el("span", "brand", candidate.brand));
-    body.append(el("span", "pname", productName(candidate)));
+    const pname = el("span", "pname", productName(candidate)); pname.title = candidate.display_name;
+    body.append(pname);
     const facts = el("div", "facts");
     facts.append(el("span", "size", `${plain(candidate.pack_quantity)} ${candidate.pack_unit}`));
     const unitPrice = perUnitPrice(candidate); if (unitPrice) facts.append(el("span", "unit-price", unitPrice));
@@ -695,7 +821,10 @@ function renderProductGroup(): void {
   pager.hidden = false;
   $("#product-position").textContent = `Ingredient ${activeProductIndex + 1} of ${productGroups.length}`;
   $<HTMLButtonElement>("#product-prev").disabled = activeProductIndex === 0;
-  $<HTMLButtonElement>("#product-next").disabled = activeProductIndex === productGroups.length - 1;
+  const last = activeProductIndex === productGroups.length - 1;
+  $<HTMLButtonElement>("#product-next").disabled = last;
+  $<HTMLButtonElement>("#product-next").textContent = last ? "Last one" : `Next: ${productGroups[activeProductIndex + 1].ingredient_name}`;
+  $<HTMLButtonElement>("#product-prev").textContent = activeProductIndex === 0 ? "Back" : `Back: ${productGroups[activeProductIndex - 1].ingredient_name}`;
   preview.hidden = false;
   preview.textContent = `Review my basket (${selectedProducts.size} of ${productGroups.length} picked)`;
 }

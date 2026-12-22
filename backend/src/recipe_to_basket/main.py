@@ -21,7 +21,7 @@ from starlette.concurrency import run_in_threadpool
 
 from recipe_to_basket.agent import events
 from recipe_to_basket.agent.tools import Harness, ToolDeniedError, ToolLimitError, build_registry
-from recipe_to_basket.agent.workflow import WorkflowState, transition
+from recipe_to_basket.agent.workflow import WorkflowState, rewind, transition
 from recipe_to_basket.domain.ingredients import (
     MissingIngredient,
     PantryItem,
@@ -44,7 +44,7 @@ from recipe_to_basket.domain.products import (
     best_value,
     rank_product_candidates,
 )
-from recipe_to_basket.domain.recipes import CreateSessionRequest, Recipe, RecipeSession
+from recipe_to_basket.domain.recipes import ClippedPage, CreateSessionRequest, Recipe, RecipeSession
 from recipe_to_basket.integrations.llm import agent_planner, recipe_provider
 from recipe_to_basket.integrations.retailers import retailer_adapter
 from recipe_to_basket.integrations.swiggy_adapter import SwiggyInstamartAdapter
@@ -59,7 +59,11 @@ from recipe_to_basket.persistence.models import (
     ShoppingSessionRow,
 )
 from recipe_to_basket.persistence.runs import store_run, stored_events
-from recipe_to_basket.services.recipe_extraction import extract_recipe, parse_ingredient_text
+from recipe_to_basket.services.recipe_extraction import (
+    extract_recipe,
+    parse_ingredient_text,
+    parse_jsonld_blocks,
+)
 
 app = FastAPI(title="Recipe-to-Basket Assistant API", version="0.1.0")
 logger = logging.getLogger(__name__)
@@ -84,6 +88,7 @@ _RUN_LABELS = [
     ("GET", r"/payment-options$", "Load payment options"),
     ("POST", r"/order/approve$", "Place order"),
     ("POST", r"/payment/status$", "Check payment"),
+    ("POST", r"/rewind$", "Change an earlier step"),
 ]
 _SESSION_IN_PATH = re.compile(r"^/api/v1/sessions/([^/]+)")
 
@@ -335,6 +340,8 @@ async def create_session(
         if request.dish:
             provider = recipe_provider()
             recipe = await provider.create_recipe(request.dish, request.servings)
+        elif request.clipped:
+            recipe = await _recipe_from_clip(request.clipped)
         else:
             recipe = await extract_recipe(str(request.recipe_url))
     except RuntimeError as error:
@@ -360,6 +367,17 @@ async def create_session(
     db.add(row)
     db.commit()
     return RecipeSession(session_id=row.id, state=row.state, recipe=recipe)
+
+
+async def _recipe_from_clip(clipped: ClippedPage) -> Recipe:
+    """Use the page's own recipe data when the clip carried it; otherwise fetch the page."""
+    if clipped.jsonld:
+        parsed = parse_jsonld_blocks(clipped.jsonld, str(clipped.url) if clipped.url else None)
+        if parsed:
+            return parsed
+    if clipped.url is None:
+        raise ValueError("The clipped page has no recipe data")
+    return await extract_recipe(str(clipped.url))
 
 
 @app.get("/api/v1/sessions/{session_id}", response_model=RecipeSession, tags=["sessions"])
@@ -585,6 +603,51 @@ async def check_pantry(
     )
     db.commit()
     return [item.model_dump(mode="json") for item in missing]
+
+
+class RewindRequest(BaseModel):
+    to: Literal["recipe", "pantry", "products"]
+
+
+_REWIND_STATE = {
+    "recipe": WorkflowState.INGREDIENTS_AWAITING_CONFIRMATION,
+    "pantry": WorkflowState.INGREDIENTS_CONFIRMED,
+    "products": WorkflowState.PRODUCTS_AWAITING_CONFIRMATION,
+}
+
+
+@app.post("/api/v1/sessions/{session_id}/rewind", response_model=RecipeSession, tags=["sessions"])
+def rewind_session(
+    session_id: str, request: RewindRequest, db: Session = Depends(get_db)
+) -> RecipeSession:
+    """Reopen an earlier step. Everything decided after it is cleared, approvals included,
+    so the cart and the order each need your approval again. Not possible once the order
+    is sent."""
+    row = db.get(ShoppingSessionRow, session_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    try:
+        target = rewind(WorkflowState(row.state), _REWIND_STATE[request.to])
+    except ValueError as error:
+        raise HTTPException(
+            status_code=409,
+            detail="That step can't be changed now: the order is already sent"
+            if row.state in {"ORDER_SUBMITTED", "ORDER_CONFIRMED"}
+            else "That step can't be changed from here",
+        ) from error
+    if request.to in {"recipe", "pantry"}:
+        row.pantry = None
+        row.selected_retailer = None
+        db.execute(delete(ProductMatchRow).where(ProductMatchRow.session_id == session_id))
+    row.cart_snapshot = None
+    row.cart_version = None
+    row.approval_hash = None
+    row.payment_ref = None
+    row.state = target.value
+    db.commit()
+    return RecipeSession(
+        session_id=row.id, state=row.state, recipe=Recipe.model_validate(row.recipe)
+    )
 
 
 class SelectRetailerRequest(BaseModel):
