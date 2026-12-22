@@ -6,6 +6,8 @@ import logging
 import re
 import secrets
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
@@ -16,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, event, func, select
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session, object_session
 from starlette.concurrency import run_in_threadpool
 
@@ -50,7 +53,7 @@ from recipe_to_basket.integrations.retailers import retailer_adapter
 from recipe_to_basket.integrations.swiggy_adapter import SwiggyInstamartAdapter
 from recipe_to_basket.integrations.swiggy_mcp import SwiggyError, swiggy_mcp
 from recipe_to_basket.persistence.audit import make_tool_audit_sink
-from recipe_to_basket.persistence.database import get_db
+from recipe_to_basket.persistence.database import engine, get_db
 from recipe_to_basket.persistence.models import (
     AgentRunRow,
     ApprovalEventRow,
@@ -59,14 +62,31 @@ from recipe_to_basket.persistence.models import (
     ShoppingSessionRow,
 )
 from recipe_to_basket.persistence.runs import store_run, stored_events
+from recipe_to_basket.persistence.schema import (
+    MIGRATE_HINT,
+    is_missing_schema_error,
+    schema_status,
+)
 from recipe_to_basket.services.recipe_extraction import (
     extract_recipe,
     parse_ingredient_text,
     parse_jsonld_blocks,
 )
 
-app = FastAPI(title="Recipe-to-Basket Assistant API", version="0.1.0")
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    current, head = schema_status(engine)
+    if head and current != head:
+        logger.warning(
+            "Database is at migration %s but this code needs %s. %s", current, head, MIGRATE_HINT
+        )
+    yield
+
+
+app = FastAPI(title="Recipe-to-Basket Assistant API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"chrome-extension://[a-p]{32}",
@@ -327,11 +347,51 @@ async def _missing_via_harness(
 
 class HealthResponse(BaseModel):
     status: str
+    database: str | None = None
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 async def health() -> HealthResponse:
-    return HealthResponse(status="ok")
+    current, head = schema_status(engine)
+    if head and current and current != head:
+        return HealthResponse(
+            status="database behind",
+            database=f"Database is at migration {current}, the code needs {head}. {MIGRATE_HINT}",
+        )
+    return HealthResponse(status="ok", database=current)
+
+
+@app.exception_handler(ProgrammingError)
+@app.exception_handler(OperationalError)
+async def database_failed(_: Request, error: Exception) -> JSONResponse:
+    if is_missing_schema_error(error):
+        logger.error("Database schema is behind the code: %s", str(error).splitlines()[0])
+        return JSONResponse(
+            status_code=503,
+            content={"detail": f"The database is missing a recent change. {MIGRATE_HINT}"},
+        )
+    logger.exception("Database error")
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "The database could not be reached or refused the request. "
+            "Check that Postgres is running (docker compose ps)."
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected(_: Request, error: Exception) -> JSONResponse:
+    # A local app: say what broke so the panel shows more than a bare 500.
+    logger.exception("Unhandled error")
+    first = (str(error).splitlines() or [""])[0][:200]
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": f"Backend error ({type(error).__name__}): {first} "
+            "The backend terminal has the full traceback."
+        },
+    )
 
 
 @app.post("/api/v1/sessions", response_model=RecipeSession, status_code=201, tags=["sessions"])
@@ -367,8 +427,39 @@ async def create_session(
         recipe=recipe.model_dump(mode="json"),
     )
     db.add(row)
+    if not request.dish:
+        db.flush()  # the scaling tool's audit row points at this session
+        recipe = await _fit_servings(_harness(db, row), row, recipe, request.servings)
+        row.recipe = recipe.model_dump(mode="json")
     db.commit()
     return RecipeSession(session_id=row.id, state=row.state, recipe=recipe)
+
+
+async def _fit_servings(
+    harness: Harness, row: ShoppingSessionRow, recipe: Recipe, wanted: int
+) -> Recipe:
+    """Scale a page's recipe to the servings you asked for, through the scale_recipe tool.
+
+    A page that says how many it serves is scaled by wanted / page. A page that doesn't is
+    left as written, and the note says so, because guessing would change every quantity.
+    """
+    page = recipe.page_servings
+    if page is None:
+        return recipe.model_copy(
+            update={
+                "servings": wanted,
+                "servings_note": "The page doesn't say how many it serves, so quantities are "
+                "as written. Edit them if needed.",
+            }
+        )
+    if page == wanted:
+        return recipe.model_copy(update={"servings_note": f"The recipe serves {page}."})
+    scaled = await harness.call(
+        "scale_recipe", {"recipe": recipe, "servings": wanted}, WorkflowState(row.state)
+    )
+    return scaled.model_copy(
+        update={"servings_note": f"The recipe serves {page}; quantities scaled to {wanted}."}
+    )
 
 
 async def _recipe_from_clip(clipped: ClippedPage) -> Recipe:

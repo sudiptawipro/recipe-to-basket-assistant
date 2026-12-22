@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from pydantic import BaseModel, Field
 
@@ -77,13 +77,24 @@ def scale_recipe(recipe: Recipe, servings: int) -> Recipe:
             "ingredients": [
                 item.model_copy(
                     update={
-                        "quantity": item.quantity * factor if item.quantity is not None else None
+                        "quantity": _tidy(item.quantity * factor)
+                        if item.quantity is not None
+                        else None,
+                        # The original line holds the unscaled amount; drop it so nothing
+                        # parses it back.
+                        "source_text": item.source_text if factor == 1 else None,
                     }
                 )
                 for item in recipe.ingredients
             ],
         }
     )
+
+
+def _tidy(quantity: Decimal) -> Decimal:
+    """Two decimals at most, no trailing zeros: 66.666… -> 66.67, 1.50 -> 1.5."""
+    rounded = quantity.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP).normalize()
+    return Decimal(format(rounded, "f"))
 
 
 class PantryItem(BaseModel):

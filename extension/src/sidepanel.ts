@@ -1,5 +1,5 @@
 type Ingredient = { name: string; quantity: string | number | null; unit: string | null; optional: boolean; preparation_note: string | null; source_text: string | null };
-type Recipe = { title: string; servings: number; ingredients: Ingredient[]; instructions: string[]; source_url?: string | null; image_url?: string | null };
+type Recipe = { title: string; servings: number; ingredients: Ingredient[]; instructions: string[]; source_url?: string | null; image_url?: string | null; page_servings?: number | null; servings_note?: string | null };
 type Session = { session_id: string; state: string; recipe: Recipe };
 type Missing = { name: string; required_quantity: string | null; pantry_quantity_used: string; missing_quantity: string | null; unit: string | null; uncertain: boolean };
 type PantryItem = { id: number; name: string; quantity: string; unit: string | null };
@@ -271,6 +271,20 @@ $<HTMLSelectElement>("#retailer").addEventListener("change", (event) => {
     : "Zepto catalogue, cart and order remain mock-only.";
 });
 
+// The backend says when its database is behind the code, so the fix shows before a step fails.
+async function checkBackend(): Promise<void> {
+  const banner = $("#backend-banner");
+  try {
+    const health = await apiRequest<{ status: string; database?: string | null }>("/health");
+    banner.hidden = health.status === "ok";
+    banner.textContent = health.status === "ok" ? "" : (health.database ?? `Backend status: ${health.status}`);
+  } catch (error) {
+    banner.hidden = false;
+    banner.textContent = error instanceof Error ? error.message : "Could not reach the local API.";
+  }
+}
+void checkBackend();
+
 // ---- Step 1: three ways in. Clip the open page, paste a link, or describe a dish.
 const SAMPLE_PATH = "sample-recipe.html";
 const hasChrome = typeof chrome !== "undefined" && Boolean(chrome.tabs) && Boolean(chrome.runtime?.getURL);
@@ -290,8 +304,7 @@ async function refreshClipTarget(): Promise<void> {
     target.textContent = `${activeTab?.title || "This page"} · ${where}`;
     button.disabled = sessionId !== "";
   } else {
-    // Chrome shows the panel a tab's address only after you click the extension's icon on it.
-    target.textContent = "Open a recipe page, then click the Recipe to Basket icon on that tab so the panel may read it.";
+    target.textContent = "Open a recipe page in this window, then come back here.";
     button.disabled = true;
   }
 }
@@ -300,7 +313,7 @@ if (hasChrome) {
   chrome.tabs.onActivated.addListener(() => { void refreshClipTarget(); });
   chrome.tabs.onUpdated.addListener((_id, change) => { if (change.status === "complete" || change.url) void refreshClipTarget(); });
 }
-window.addEventListener("focus", () => { void refreshClipTarget(); });
+window.addEventListener("focus", () => { void refreshClipTarget(); void checkBackend(); });
 void refreshClipTarget();
 
 const jsonldIn = (doc: Document | ParentNode): string[] =>
@@ -311,10 +324,20 @@ async function sampleClip(): Promise<{ url: null; title: string; jsonld: string[
   return { url: null, title: "Home-style chicken curry (sample)", jsonld: jsonldIn(new DOMParser().parseFromString(text, "text/html")) };
 }
 
+// Reading a page needs access to that one site. Chrome asks you once per site; if you say no,
+// the backend reads the page from its address instead (the same as pasting the link).
+async function siteAccess(url: string): Promise<boolean> {
+  if (!chrome.permissions) return false;
+  const origins = [`${new URL(url).origin}/*`];
+  // Called first thing in the click, so Chrome still sees your click. An already granted
+  // site answers yes without asking again.
+  try { return await chrome.permissions.request({ origins }); } catch { return false; }
+}
+
 // Reads only the page's schema.org data blocks, as text. Nothing on the page is run or sent.
 async function tabClip(tab: { id?: number; url?: string; title?: string }): Promise<{ url: string; title: string | null; jsonld: string[] }> {
   let jsonld: string[] = [];
-  if (tab.id !== undefined && chrome.scripting) {
+  if (tab.id !== undefined && chrome.scripting && await siteAccess(tab.url!)) {
     try {
       const [result] = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
@@ -427,6 +450,9 @@ function showRecipe(recipe: Recipe): void {
     const link = el("a", undefined, "source"); link.href = recipe.source_url; link.target = "_blank"; link.rel = "noreferrer";
     $("#recipe-meta").append(document.createTextNode(" · "), link);
   }
+  const servingsNote = $("#servings-note");
+  servingsNote.textContent = recipe.servings_note ?? "";
+  servingsNote.hidden = !recipe.servings_note;
   showStep($("#recipe-card"));
 }
 
@@ -478,6 +504,8 @@ $<HTMLButtonElement>("#confirm").addEventListener("click", async () => {
     instructions: Array.from(document.querySelectorAll<HTMLTextAreaElement>("#step-list textarea")).map((area) => area.value.trim()).filter(Boolean),
     source_url: currentRecipe?.source_url ?? null,
     image_url: currentRecipe?.image_url ?? null,
+    page_servings: currentRecipe?.page_servings ?? null,
+    servings_note: currentRecipe?.servings_note ?? null,
   };
   const message = $("#confirmed");
   const done = markBusy($<HTMLButtonElement>("#confirm"));

@@ -20,6 +20,10 @@ class Recipe(BaseModel):
     source_url: HttpUrl | None = None
     # A picture of the dish from the recipe page's own data, shown in the side panel.
     image_url: str | None = Field(default=None, max_length=1000, pattern=r"^https://")
+    # How many the recipe page itself says it serves; None when the page doesn't say.
+    page_servings: int | None = Field(default=None, ge=1, le=100)
+    # One line for the panel, such as "The recipe serves 4; quantities scaled to 2."
+    servings_note: str | None = Field(default=None, max_length=200)
 
 
 class ClippedPage(BaseModel):
