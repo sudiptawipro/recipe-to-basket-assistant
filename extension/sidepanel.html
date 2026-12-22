@@ -52,12 +52,23 @@
           </svg>
         </div>
         <div class="step-head"><span class="step-num">1</span><h2>What are you cooking?</h2></div>
-        <p class="step-hint">Type a dish, or paste a recipe link. You check every step before anything is bought.</p>
-        <label for="dish">Dish idea</label>
-        <textarea id="dish" placeholder="Chicken Thai green curry for four"></textarea>
-        <div class="or">or</div>
-        <label for="url">Recipe URL</label>
-        <input id="url" type="url" placeholder="https://example.com/recipe" />
+        <p class="step-hint">Three ways in. You check every step before anything is bought.</p>
+        <div class="source-option" id="clip-option">
+          <div class="source-head"><span class="source-num">A</span><h3>Clip this page</h3></div>
+          <p id="clip-target" class="meta">Looking at the page in this tab…</p>
+          <button id="clip-page" class="secondary wide" type="button" disabled>Clip this page</button>
+          <p class="meta">No recipe page open? <a id="open-sample" href="sample-recipe.html" target="_blank" rel="noopener">Open the sample recipe</a> or <button id="use-sample" class="link-button" type="button">use it directly</button>.</p>
+        </div>
+        <div class="source-option">
+          <div class="source-head"><span class="source-num">B</span><h3>Paste a recipe link</h3></div>
+          <label for="url" class="visually-hidden">Recipe URL</label>
+          <input id="url" type="url" placeholder="https://example.com/recipe" />
+        </div>
+        <div class="source-option">
+          <div class="source-head"><span class="source-num">C</span><h3>Describe a dish</h3></div>
+          <label for="dish" class="visually-hidden">Dish idea</label>
+          <textarea id="dish" placeholder="Chicken Thai green curry for four"></textarea>
+        </div>
         <label for="servings">Servings</label>
         <input id="servings" type="number" min="1" max="100" value="2" />
         <button type="submit">Create recipe</button>

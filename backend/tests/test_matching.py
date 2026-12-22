@@ -36,6 +36,20 @@ def test_a_product_must_contain_the_ingredient() -> None:
     assert match_score("coriander leaves", "Fresh Dhania Leaves") == 1
     assert match_score("vegetable oil", "Fortune Sunflower Oil") == Decimal("0.80")
     assert simpler_query("skinless boneless chicken thigh") == "chicken thigh"
+
+
+def test_made_into_products_do_not_match_fresh_ingredients() -> None:
+    assert match_score("onion", "Catch Onion Powder") == 0
+    assert match_score("garlic", "Ginger Garlic Paste") == 0
+    assert match_score("tomato", "Kissan Tomato Ketchup") == 0
+    assert match_score("chicken", "Everest Chicken Masala") == 0
+    assert match_score("rice", "Rice Flour") == 0
+    assert match_score("milk", "Amul Milk Powder") == 0
+    # When the ingredient says it, it matches.
+    assert match_score("ginger garlic paste", "Ginger Garlic Paste") == 1
+    assert match_score("garam masala", "Everest Garam Masala") == 1
+    assert match_score("chilli powder", "Red Chilli Powder") == 1
+    assert match_score("onion", "Onion 1 kg") == 1
     assert simpler_query("onion") is None
 
 

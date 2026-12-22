@@ -82,3 +82,35 @@ def transition(current: WorkflowState, target: WorkflowState) -> WorkflowState:
     if target not in TRANSITIONS[current]:
         raise ValueError(f"Invalid workflow transition: {current} -> {target}")
     return target
+
+
+# Going back is a separate, narrow move, so transition() stays forward-only. You may reopen
+# the recipe, the pantry check or the product picks until the order is sent. Every later
+# decision, approvals included, is cleared by the caller and has to be made again.
+REWIND_TARGETS = (
+    WorkflowState.INGREDIENTS_AWAITING_CONFIRMATION,
+    WorkflowState.INGREDIENTS_CONFIRMED,
+    WorkflowState.PRODUCTS_AWAITING_CONFIRMATION,
+)
+_FORWARD = [
+    WorkflowState.REQUEST_RECEIVED,
+    WorkflowState.RECIPE_READY,
+    WorkflowState.INGREDIENTS_AWAITING_CONFIRMATION,
+    WorkflowState.INGREDIENTS_CONFIRMED,
+    WorkflowState.PANTRY_CHECKED,
+    WorkflowState.RETAILER_SELECTED,
+    WorkflowState.PRODUCTS_AWAITING_CONFIRMATION,
+    WorkflowState.PRODUCTS_CONFIRMED,
+    WorkflowState.CART_UPDATED,
+    WorkflowState.CART_VERIFIED,
+    WorkflowState.AWAITING_ORDER_APPROVAL,
+]
+
+
+def rewind(current: WorkflowState, target: WorkflowState) -> WorkflowState:
+    """Move back to an earlier decision point. Never after the order is sent."""
+    if target not in REWIND_TARGETS:
+        raise ValueError(f"Cannot go back to {target}")
+    if current not in _FORWARD or _FORWARD.index(target) >= _FORWARD.index(current):
+        raise ValueError(f"Invalid workflow rewind: {current} -> {target}")
+    return target
