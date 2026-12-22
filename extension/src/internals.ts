@@ -29,21 +29,25 @@
     CART_UPDATED: "Swiggy cart updated",
     CART_VERIFIED: "Cart read back and checked",
     AWAITING_ORDER_APPROVAL: "Waiting for you to approve the order",
+    AWAITING_APP_ORDER: "Waiting for you to place it in the Swiggy app",
     ORDER_SUBMITTED: "Order sent to Swiggy",
     ORDER_CONFIRMED: "Order confirmed",
     FAILED: "Stopped by an error",
     CANCELLED: "Cancelled",
   };
-  const JOURNEY: [string, string[]][] = [
+  const BEFORE_ORDER: [string, string[]][] = [
     ["Dish", ["REQUEST_RECEIVED", "RECIPE_READY"]],
     ["Recipe", ["INGREDIENTS_AWAITING_CONFIRMATION", "INGREDIENTS_CONFIRMED"]],
     ["Pantry", ["PANTRY_CHECKED"]],
     ["Products", ["RETAILER_SELECTED", "PRODUCTS_AWAITING_CONFIRMATION"]],
     ["Review", ["PRODUCTS_CONFIRMED", "CART_UPDATED", "CART_VERIFIED"]],
-    ["Order", ["AWAITING_ORDER_APPROVAL", "ORDER_SUBMITTED", "ORDER_CONFIRMED"]],
   ];
-  const ORDER = JOURNEY.flatMap(([, states]) => states);
-  const GATES: Record<string, string> = { INGREDIENTS_CONFIRMED: "ingredients_confirmed", PRODUCTS_CONFIRMED: "cart_update_approved", ORDER_SUBMITTED: "order_approved" };
+  // The Order stage follows the path you took: pay here, or finish in the Swiggy app.
+  const PAY_HERE = ["AWAITING_ORDER_APPROVAL", "ORDER_SUBMITTED", "ORDER_CONFIRMED"];
+  const IN_APP = ["AWAITING_APP_ORDER", "ORDER_CONFIRMED"];
+  const inApp = (): boolean => currentState === "AWAITING_APP_ORDER" || (reached.has("AWAITING_APP_ORDER") && !reached.has("ORDER_SUBMITTED") && !reached.has("AWAITING_ORDER_APPROVAL"));
+  const journey = (): [string, string[]][] => [...BEFORE_ORDER, ["Order", inApp() ? IN_APP : PAY_HERE]];
+  const GATES: Record<string, string> = { INGREDIENTS_CONFIRMED: "ingredients_confirmed", PRODUCTS_CONFIRMED: "cart_update_approved", ORDER_SUBMITTED: "order_approved", AWAITING_APP_ORDER: "handed_to_retailer_app" };
   const TOOL_NAMES: Record<string, [string, string | null]> = {
     calculate_missing_ingredients: ["Work out what to buy", null],
     scale_recipe: ["Scale the recipe", null],
@@ -59,6 +63,22 @@
     retailer_note_open_orders: ["Note your open orders", "get_orders"],
     retailer_find_app_order: ["Look for the order you placed in the app", "get_orders"],
     finish: ["Hand back the picks", null],
+  };
+  // Why the backend's own step code calls each tool (the AI model doesn't choose these).
+  const TOOL_WHY: Record<string, string> = {
+    calculate_missing_ingredients: "to work out what to buy after your pantry answers",
+    scale_recipe: "to fit the recipe to your servings",
+    normalise_ingredients: "to tidy ingredient names before searching",
+    retailer_search_products: "to find products for what you need",
+    retailer_prepare_cart: "to price your picks without changing your cart",
+    retailer_add_to_cart: "to put the products you approved in your Swiggy cart",
+    retailer_get_cart: "to read your Swiggy cart back and check it",
+    retailer_get_payment_options: "to list the ways Swiggy lets you pay",
+    retailer_checkout: "to place the order you approved",
+    retailer_get_order_status: "to find out what happened to a sent order",
+    retailer_check_payment: "to see whether your UPI payment went through",
+    retailer_note_open_orders: "to remember your open orders, so a new one can be spotted",
+    retailer_find_app_order: "to look for the order you placed in the Swiggy app (read only)",
   };
   const APPROVAL_NAMES: Record<string, string> = {
     ingredients_confirmed: "the ingredients",
@@ -113,7 +133,7 @@
   const ms = (value: number | null | undefined): string => (value === null || value === undefined ? "" : value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`);
   const clock = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const stamp = (ts: number): string => `${new Date(ts).toLocaleDateString([], { day: "numeric", month: "short" })}, ${clock(ts)}`;
-  const stateName = (state: string): string => STATE_NAMES[state] ?? state;
+  const stateName = (state: string): string => (state === "ORDER_CONFIRMED" && inApp() ? "Order placed in the Swiggy app" : STATE_NAMES[state] ?? state);
   const toolName = (name: string): string => TOOL_NAMES[name]?.[0] ?? name.replaceAll("_", " ");
 
   // ---- the journey rail, from the states reached --------------------------------------------
@@ -121,6 +141,8 @@
   function renderJourney(): void {
     const list = $<HTMLElement>("#journey");
     list.replaceChildren();
+    const JOURNEY = journey();
+    const ORDER = JOURNEY.flatMap(([, states]) => states);
     const at = ORDER.indexOf(currentState);
     for (const [tab, states] of JOURNEY) {
       const indices = states.map((s) => ORDER.indexOf(s));
@@ -226,7 +248,7 @@
       }
       if (e.kind === "model_call" && !/^agent step/.test(e.name)) {
         out.push({ kind: "chain", ts: e.ts_ms, nodes: [
-          { lane: "api", title: "Route asks the model" },
+          { lane: "api", title: "Backend asks the AI model", note: "the step's code needs the model here" },
           { lane: "model", title: `AI model: ${e.name}`, note: `${str(e.detail.schema)} · ${str(e.status)} · ${ms(e.duration_ms)}`, status: e.status === "failed" ? "bad" : "ok", event: e },
         ] });
         i++; continue;
@@ -267,7 +289,7 @@
           else refused = sorted[i];
           i++;
         }
-        const nodes: Node[] = [{ lane: "api", title: "Route asks", note: "the step's own code names this tool" }, harnessNode(start, refused)];
+        const nodes: Node[] = [{ lane: "api", title: `Backend calls ${toolName(name)}`, note: TOOL_WHY[name] ?? "this step needs it; the step's code chooses it, not the AI model" }, harnessNode(start, refused)];
         if (!refused) nodes.push(...toolNodes(name, start, end));
         out.push({ kind: "chain", ts: (start ?? end ?? refused ?? e).ts_ms, nodes });
         continue;
