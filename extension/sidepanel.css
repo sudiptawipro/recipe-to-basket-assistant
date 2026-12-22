@@ -568,3 +568,7 @@ button.seg:hover:not(:disabled) { filter: none; color: var(--text); }
 .address-check dt { color: var(--muted); }
 .address-check dd { margin: 0; overflow-wrap: anywhere; }
 .address-check button { margin-top: 4px; }
+
+.badge-row { display: inline-flex; align-items: center; gap: 8px; }
+.link-button.disconnect { font-size: 12px; color: var(--muted); text-decoration: underline; }
+.link-button.disconnect:hover { color: var(--warn); }

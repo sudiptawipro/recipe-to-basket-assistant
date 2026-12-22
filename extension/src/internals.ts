@@ -85,6 +85,7 @@
     cart_update_approved: "the cart update",
     order_approved: "the order",
     handed_to_retailer_app: "finishing in the Swiggy app",
+    disconnected_retailer: "signing out of Swiggy",
     placed_in_retailer_app: "placing the order in the Swiggy app",
   };
 

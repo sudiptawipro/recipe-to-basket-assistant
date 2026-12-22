@@ -17,6 +17,7 @@ Learning sequence:
 1. Read the current quickstart and its production access checklist.
 2. Start the backend and select Swiggy Instamart in the extension. Click **Connect your Swiggy account**. The backend registers a public OAuth client dynamically and redirects to Swiggy.
 3. Complete the OAuth consent in Swiggy's browser page. Enter any phone verification there; our app must never ask you to send us an OTP. The callback is `http://localhost:8000/api/v1/retailers/swiggy/callback`.
+4. Return to the extension. To sign out later, press **Disconnect** beside the green Swiggy connected badge: the backend forgets the tokens at once and asks Swiggy to revoke them where Swiggy's OAuth metadata offers revocation.
 4. Return to the extension and click **Refresh saved addresses**. Choose the address for the search, then search missing ingredients. The app calls the read-only `get_addresses` and `search_products` tools on `https://mcp.swiggy.com/im`.
 5. Review live SKU/variant choices. From here on the side panel works on your real Swiggy cart and orders; see the next section.
 6. Swiggy's current quickstart documents local development without prior production approval, and separate production access review for going live. Re-check its latest access and redirect URI requirements before sharing or deploying the app.
