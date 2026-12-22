@@ -570,6 +570,32 @@
   for (const [cls, icon] of [["who-user", "user"], ["who-api", "server"], ["who-harness", "shield"], ["who-model", "chip"], ["who-retailer", "store"]]) {
     document.querySelector(`.${cls}`)?.prepend(iconSvg(icon, 15));
   }
+  // Press an actor in the legend to show only its steps; press it again to show all.
+  let filter = "";
+  function setFilter(lane: string): void {
+    filter = filter === lane ? "" : lane;
+    for (const target of [timeline, logView]) {
+      if (filter) target.dataset.filter = filter; else delete target.dataset.filter;
+    }
+    document.querySelectorAll<HTMLButtonElement>(".legend button.who").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lane === filter)));
+    $<HTMLElement>("#filter-note").hidden = !filter;
+  }
+  document.querySelectorAll<HTMLButtonElement>(".legend button.who").forEach((b) => b.addEventListener("click", () => setFilter(b.dataset.lane!)));
+
+  // The side panel says when you start a new basket. Following the newest session, this
+  // view clears and waits for your first step; the old basket stays in the session list.
+  try {
+    const channel = new BroadcastChannel("r2b");
+    channel.addEventListener("message", (message: MessageEvent) => {
+      if ((message.data as { type?: string } | null)?.type !== "new-basket" || !follow || replaying) return;
+      shown = "";
+      resetView();
+      timeline.replaceChildren(el("p", "empty big", "New basket, waiting for your first step."));
+      $<HTMLElement>("#session-title").textContent = "New basket";
+      void loadSessions();
+    });
+  } catch { /* no BroadcastChannel: the view switches when the new basket's first step runs */ }
+
   renderJourney();
   connect();
 })();
