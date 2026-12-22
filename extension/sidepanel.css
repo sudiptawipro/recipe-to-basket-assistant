@@ -181,10 +181,12 @@ button.secondary:hover:not(:disabled) { filter: none; border-color: var(--muted)
 .ingredient-breakdown { margin-top: 8px; }
 .ingredient-breakdown summary { color: var(--primary); font-size: 13px; font-weight: 600; cursor: pointer; }
 .ingredient-status-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.ingredient-status { display: flex; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 9px; background: var(--card); font-size: 12.5px; }
-.ingredient-status span { color: var(--muted); text-align: right; }
-.ingredient-status.covered strong { color: var(--good); }
-.ingredient-status.to-buy strong, .ingredient-status.needs-review strong { color: var(--warn); }
+.ingredient-status { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; background: var(--card); font-size: 12.5px; }
+.ingredient-status span { text-align: right; }
+/* One colour for the whole line, by status: the name and what it says on the right. */
+.ingredient-status.covered strong, .ingredient-status.covered span { color: var(--good); }
+.ingredient-status.to-buy strong, .ingredient-status.to-buy span { color: var(--warn); }
+.ingredient-status.needs-review strong, .ingredient-status.needs-review span { color: var(--muted); }
 
 /* Pantry check results */
 #pantry-results { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }

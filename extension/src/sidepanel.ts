@@ -158,6 +158,15 @@ function markBusy(button: HTMLButtonElement | null): () => void {
 const money = (value: string | number): string => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(value));
 const plain = (value: string | number): string => String(Number(value));
 
+// "6 pieces", "1 clove", "2 bunches"; units such as g, ml and tsp stay as they are.
+const COUNTED_UNITS = new Set(["piece", "clove", "can", "pack", "slice", "bunch", "sprig", "pinch", "cup", "inch"]);
+function amountText(value: string | number, unit: string | null | undefined): string {
+  const number = plain(value);
+  if (!unit) return number;
+  const many = Number(value) !== 1 && COUNTED_UNITS.has(unit);
+  return `${number} ${many ? (/(ch|sh)$/.test(unit) ? `${unit}es` : `${unit}s`) : unit}`;
+}
+
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${api}${path}`, init).catch(() => {
     throw new Error("Could not reach the local API. Is the backend running on port 8000?");
@@ -678,7 +687,7 @@ function showPantrySummary(items: Missing[]): void {
     const isCovered = (item as Missing & { enough?: boolean }).enough || (!item.uncertain && Number(item.missing_quantity ?? 0) <= 0);
     const row = el("div", `ingredient-status ${item.uncertain ? "needs-review" : isCovered ? "covered" : "to-buy"}`);
     const name = el("strong"); name.append(ingredientIcon(item.name, 16), document.createTextNode(` ${item.name}`));
-    const amount = el("span", undefined, (item as Missing & { enough?: boolean }).enough ? "You have enough" : item.uncertain ? "No amount, not searched" : isCovered ? "In your pantry" : `Need ${plain(item.missing_quantity ?? 0)} ${item.unit ?? ""}`.trim());
+    const amount = el("span", undefined, (item as Missing & { enough?: boolean }).enough ? "You have enough" : item.uncertain ? "No amount, not searched" : isCovered ? "In your pantry" : `Need ${amountText(item.missing_quantity ?? 0, item.unit)}`);
     row.append(name, amount); list.append(row);
   }
   details.append(list);
@@ -794,7 +803,7 @@ function renderProductGroup(): void {
   const head = el("div", "ingredient-head");
   head.append(ingredientIcon(item.ingredient_name, 28));
   const headText = el("div");
-  headText.append(el("h3", undefined, item.ingredient_name), el("p", "meta", `Need ${plain(item.missing_quantity)} ${item.unit}${item.query ? ` · also searched “${item.query}”` : ""}`));
+  headText.append(el("h3", undefined, item.ingredient_name), el("p", "meta", `Need ${amountText(item.missing_quantity, item.unit)}${item.query ? ` · also searched “${item.query}”` : ""}`));
   head.append(headText);
   target.append(head);
   if (item.candidates.length === 0) {
