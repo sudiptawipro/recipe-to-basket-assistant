@@ -6,6 +6,7 @@ import logging
 import re
 import secrets
 import time
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
@@ -296,11 +297,10 @@ def _harness(db: Session, session: ShoppingSessionRow, memory: dict | None = Non
     )
 
 
-def _pantry(db: Session) -> list[PantryItem]:
-    rows = db.scalars(select(PantryItemRow).where(PantryItemRow.user_id == LOCAL_USER_ID)).all()
-    return [
-        PantryItem(name=row.canonical_name, quantity=row.quantity, unit=row.unit) for row in rows
-    ]
+def _pantry(session: ShoppingSessionRow) -> list[PantryItem]:
+    """What you said you have for this recipe, today. Saved staples are never subtracted on
+    their own, because a pantry changes from day to day."""
+    return [PantryItem.model_validate(item) for item in session.pantry or []]
 
 
 async def _missing_via_harness(
@@ -310,7 +310,7 @@ async def _missing_via_harness(
         "calculate_missing_ingredients",
         {
             "ingredients": Recipe.model_validate(session.recipe).ingredients,
-            "pantry": _pantry(db),
+            "pantry": _pantry(session),
             "assume_none": assume_none,
         },
         WorkflowState(session.state),
@@ -417,12 +417,15 @@ async def confirm_recipe(
 
 class PantryItemRequest(BaseModel):
     name: str = Field(min_length=1, max_length=160)
-    quantity: Decimal = Field(ge=0)
+    quantity: Decimal | None = Field(default=None, ge=0)
     unit: str | None = Field(default=None, max_length=32)
 
 
 class PantryItemResponse(PantryItemRequest):
+    """A staple: a name you usually have, and when you last said so."""
+
     id: int
+    last_confirmed: datetime | None = None
 
 
 @app.get("/api/v1/pantry", response_model=list[PantryItemResponse], tags=["pantry"])
@@ -433,7 +436,13 @@ def get_pantry(db: Session = Depends(get_db)) -> list[PantryItemResponse]:
         .order_by(PantryItemRow.canonical_name)
     ).all()
     return [
-        PantryItemResponse(id=row.id, name=row.canonical_name, quantity=row.quantity, unit=row.unit)
+        PantryItemResponse(
+            id=row.id,
+            name=row.canonical_name,
+            quantity=row.quantity,
+            unit=row.unit,
+            last_confirmed=row.updated_at,
+        )
         for row in rows
     ]
 
@@ -452,7 +461,11 @@ def add_pantry_item(
     db.commit()
     db.refresh(row)
     return PantryItemResponse(
-        id=row.id, name=row.canonical_name, quantity=row.quantity, unit=row.unit
+        id=row.id,
+        name=row.canonical_name,
+        quantity=row.quantity,
+        unit=row.unit,
+        last_confirmed=row.updated_at,
     )
 
 
@@ -474,7 +487,11 @@ def update_pantry_item(
     )
     db.commit()
     return PantryItemResponse(
-        id=row.id, name=row.canonical_name, quantity=row.quantity, unit=row.unit
+        id=row.id,
+        name=row.canonical_name,
+        quantity=row.quantity,
+        unit=row.unit,
+        last_confirmed=row.updated_at,
     )
 
 
@@ -496,18 +513,43 @@ def missing_ingredients(session_id: str, db: Session = Depends(get_db)) -> list[
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    rows = db.scalars(select(PantryItemRow).where(PantryItemRow.user_id == LOCAL_USER_ID)).all()
-    pantry = [
-        PantryItem(name=row.canonical_name, quantity=row.quantity, unit=row.unit) for row in rows
-    ]
     return [
         item.model_dump(mode="json")
-        for item in calculate_missing(Recipe.model_validate(session.recipe).ingredients, pantry)
+        for item in calculate_missing(
+            Recipe.model_validate(session.recipe).ingredients, _pantry(session)
+        )
     ]
+
+
+class PantryAnswer(BaseModel):
+    """One ingredient you have now. No quantity means you have enough for the recipe."""
+
+    name: str = Field(min_length=1, max_length=160)
+    quantity: Decimal | None = Field(default=None, ge=0)
+    unit: str | None = Field(default=None, max_length=32)
 
 
 class PantryCheckRequest(BaseModel):
     assume_none: bool = False
+    have: list[PantryAnswer] = Field(default_factory=list, max_length=100)
+    # Keep the names you have as staples, so the next recipe can ask about them first.
+    remember: bool = True
+
+
+def _remember_staples(db: Session, names: list[str]) -> None:
+    now = datetime.now(UTC)
+    existing = {
+        row.canonical_name: row
+        for row in db.scalars(
+            select(PantryItemRow).where(PantryItemRow.user_id == LOCAL_USER_ID)
+        ).all()
+    }
+    for name in dict.fromkeys(names):
+        row = existing.get(name)
+        if row is None:
+            db.add(PantryItemRow(user_id=LOCAL_USER_ID, canonical_name=name, updated_at=now))
+        else:
+            row.updated_at = now
 
 
 @app.post("/api/v1/sessions/{session_id}/pantry/check", tags=["pantry"])
@@ -527,6 +569,17 @@ async def check_pantry(
         raise HTTPException(
             status_code=409, detail="Pantry check is not available in the current state"
         )
+    answers = [] if request.assume_none else request.have
+    session.pantry = [
+        {
+            "name": canonical_name(item.name),
+            "quantity": str(item.quantity) if item.quantity is not None else None,
+            "unit": canonical_unit(item.unit),
+        }
+        for item in answers
+    ]
+    if request.remember and answers:
+        _remember_staples(db, [canonical_name(item.name) for item in answers])
     missing = await _missing_via_harness(
         _harness(db, session), session, db, assume_none=request.assume_none
     )

@@ -18,6 +18,8 @@ class Recipe(BaseModel):
     ingredients: list[Ingredient] = Field(min_length=1, max_length=100)
     instructions: list[str] = Field(min_length=1, max_length=100)
     source_url: HttpUrl | None = None
+    # A picture of the dish from the recipe page's own data, shown in the side panel.
+    image_url: str | None = Field(default=None, max_length=1000, pattern=r"^https://")
 
 
 class CreateSessionRequest(BaseModel):

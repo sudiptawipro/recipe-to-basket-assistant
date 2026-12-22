@@ -22,6 +22,8 @@ class ShoppingSessionRow(Base):
     approval_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # Retailer payment references for a pending UPI payment (no card or account data).
     payment_ref: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # What you said you have for this recipe, today. Only this is subtracted.
+    pantry: Mapped[list | None] = mapped_column(JSON, nullable=True)
     recipe: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
@@ -34,7 +36,9 @@ class PantryItemRow(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[str] = mapped_column(String(80), index=True, default="local-user")
     canonical_name: Mapped[str] = mapped_column(String(160), index=True)
-    quantity: Mapped[Decimal] = mapped_column(Numeric(12, 3))
+    # A staple: a name you usually have. Quantities go stale, so none is kept by default;
+    # updated_at is when you last said you had it.
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(12, 3), nullable=True)
     unit: Mapped[str | None] = mapped_column(String(32), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

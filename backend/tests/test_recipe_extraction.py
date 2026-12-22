@@ -70,3 +70,16 @@ def test_private_and_loopback_urls_are_refused(monkeypatch) -> None:
         assert not _public_web_url("http://internal.example/recipe")
     assert not _public_web_url("ftp://recipes.example/soup")
     assert not _public_web_url("https://user@recipes.example/soup")
+
+
+def test_jsonld_image_is_kept_when_it_is_https() -> None:
+    html = """<script type="application/ld+json">{"@type": "Recipe", "name": "Curry",
+      "image": [{"@type": "ImageObject", "url": "https://img.example/curry.jpg"}],
+      "recipeIngredient": ["1 onion, thinly sliced"], "recipeInstructions": ["Cook."]}</script>"""
+    recipe = parse_jsonld_recipe(html, "https://recipes.example/curry")
+    assert recipe is not None
+    assert recipe.image_url == "https://img.example/curry.jpg"
+    assert recipe.ingredients[0].name == "onion"
+    assert recipe.ingredients[0].preparation_note == "thinly sliced"
+    insecure = html.replace("https://img", "http://img")
+    assert parse_jsonld_recipe(insecure, "https://recipes.example/curry").image_url is None

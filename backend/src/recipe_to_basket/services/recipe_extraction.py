@@ -52,6 +52,21 @@ def parse_ingredient_text(raw: str) -> Ingredient:
     return Ingredient(**parse_line(raw), source_text=raw.strip()[:300])
 
 
+def _image_url(value: object) -> str | None:
+    """The first https picture in a JSON-LD image field: a string, a list or an object."""
+    if isinstance(value, list):
+        for item in value:
+            found = _image_url(item)
+            if found:
+                return found
+        return None
+    if isinstance(value, dict):
+        return _image_url(value.get("url") or value.get("contentUrl"))
+    if isinstance(value, str) and value.startswith("https://") and len(value) <= 1000:
+        return value
+    return None
+
+
 def parse_jsonld_recipe(html: str, source_url: str) -> Recipe | None:
     from bs4 import BeautifulSoup
 
@@ -94,6 +109,7 @@ def parse_jsonld_recipe(html: str, source_url: str) -> Recipe | None:
                 ingredients=ingredients,
                 instructions=steps,
                 source_url=source_url,
+                image_url=_image_url(raw.get("image")),
             )
     return None
 

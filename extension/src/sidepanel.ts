@@ -1,10 +1,10 @@
 type Ingredient = { name: string; quantity: string | number | null; unit: string | null; optional: boolean; preparation_note: string | null; source_text: string | null };
-type Recipe = { title: string; servings: number; ingredients: Ingredient[]; instructions: string[]; source_url?: string | null };
+type Recipe = { title: string; servings: number; ingredients: Ingredient[]; instructions: string[]; source_url?: string | null; image_url?: string | null };
 type Session = { session_id: string; state: string; recipe: Recipe };
 type Missing = { name: string; required_quantity: string | null; pantry_quantity_used: string; missing_quantity: string | null; unit: string | null; uncertain: boolean };
 type PantryItem = { id: number; name: string; quantity: string; unit: string | null };
-type Candidate = { retailer: string; retailer_product_id: string; retailer_variant_id?: string | null; ingredient_name: string; display_name: string; brand: string | null; pack_quantity: string; pack_unit: string; available: boolean; confidence: string; reason: string; unit_price: string; recommended_quantity?: number | null; estimated_total?: string | null };
-type ProductResults = { ingredient_name: string; missing_quantity: string; unit: string; candidates: Candidate[]; pick_product_id?: string | null; pick_quantity?: number | null; pick_reason?: string | null; best_value_product_id?: string | null; best_value_note?: string | null; not_available?: boolean; hidden?: number; query?: string | null };
+type Candidate = { retailer: string; retailer_product_id: string; retailer_variant_id?: string | null; ingredient_name: string; display_name: string; brand: string | null; pack_quantity: string; pack_unit: string; available: boolean; confidence: string; reason: string; unit_price: string; recommended_quantity?: number | null; estimated_total?: string | null; image_url?: string | null };
+type ProductResults = { ingredient_name: string; missing_quantity: string; unit: string; candidates: Candidate[]; pick_product_id?: string | null; pick_quantity?: number | null; pick_reason?: string | null; best_value_product_id?: string | null; best_value_quantity?: number | null; best_value_note?: string | null; not_available?: boolean; hidden?: number; query?: string | null };
 type Cart = {
   retailer: string; items: { product: Candidate; quantity: number; line_total: string }[]; payable_amount: string; cart_version: string;
   live?: boolean; estimated?: boolean; bill_lines?: { label: string; value: string }[]; notices?: string[]; replaces?: string[]; address_id?: string | null; address_label?: string | null;
@@ -13,37 +13,72 @@ type PaymentOption = { key: string; label: string; method: string; intent_app: s
 type PendingPayment = { paas_id: string; transaction_id: string | null; upi_intent_url: string | null; bridge_url: string | null; is_qr: boolean; poll_interval_seconds: number; max_poll_seconds: number };
 type Order = { order_id: string; status: string; retailer: string; delivery_status: string; payment?: PendingPayment | null; message?: string | null };
 type PaymentStatus = { order_id: string; status: string; terminal: boolean; message: string | null };
+type ProductChoice = { retailer_product_id: string; quantity: number; why: "agent" | "value" | "you" };
 
 const api = "http://127.0.0.1:8000";
-const form = document.querySelector<HTMLFormElement>("#start-form")!;
-const statusMessage = document.querySelector<HTMLElement>("#status")!;
-const card = document.querySelector<HTMLElement>("#recipe-card")!;
+const $ = <T extends HTMLElement = HTMLElement>(selector: string): T => document.querySelector<T>(selector)!;
+const form = $<HTMLFormElement>("#start-form");
+const statusMessage = $("#status");
 let sessionId = "";
+let currentRecipe: Recipe | null = null;
 let recipeIngredients: Ingredient[] = [];
 let cartSelections: { retailer_product_id: string; quantity: number }[] = [];
 let currentCart: Cart | null = null;
 let productGroups: ProductResults[] = [];
 let activeProductIndex = 0;
-const selectedProducts = new Map<number, { retailer_product_id: string; quantity: number }>();
+const selectedProducts = new Map<number, ProductChoice>();
 
-const stepOrder = ["start-form", "recipe-card", "pantry-card", "shopping-card"];
+// ---- Steps: six tabs. You can go back to any step you have reached; a step whose
+// decision is already recorded on the server opens read-only, because the workflow only
+// moves forward.
+const steps = ["start-form", "recipe-card", "pantry-card", "shopping-card", "review-card", "order-card"];
+let furthestStep = 0;
+const lockedSteps = new Set<number>();
 
 function setProgress(index: number): void {
-  const items = Array.from(document.querySelectorAll<HTMLElement>("#progress li"));
-  items.forEach((item, i) => {
-    item.classList.toggle("done", i < index);
-    item.classList.toggle("current", i === index);
-    if (i === index) item.setAttribute("aria-current", "step"); else item.removeAttribute("aria-current");
+  const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("#progress button"));
+  buttons.forEach((button, i) => {
+    button.parentElement!.classList.toggle("done", i < furthestStep || lockedSteps.has(i));
+    button.parentElement!.classList.toggle("current", i === index);
+    button.disabled = i > furthestStep;
+    if (i === index) button.setAttribute("aria-current", "step"); else button.removeAttribute("aria-current");
   });
 }
 
-function showStep(step: HTMLElement): void {
-  for (const card of Array.from(document.querySelectorAll<HTMLElement>("main > .card"))) {
-    card.hidden = card !== step;
-  }
-  step.scrollTop = 0;
-  setProgress(Math.max(0, stepOrder.indexOf(step.id)));
+function showStepIndex(index: number): void {
+  furthestStep = Math.max(furthestStep, index);
+  steps.forEach((id, i) => { $(`#${id}`).hidden = i !== index; });
+  const card = $(`#${steps[index]}`);
+  card.scrollTop = 0;
+  applyLock(index);
+  setProgress(index);
 }
+
+function showStep(step: HTMLElement): void { showStepIndex(Math.max(0, steps.indexOf(step.id))); }
+
+function lockStep(index: number): void { lockedSteps.add(index); }
+
+function applyLock(index: number): void {
+  const card = $(`#${steps[index]}`);
+  const locked = lockedSteps.has(index);
+  card.classList.toggle("locked", locked);
+  card.querySelector(".lock-note")?.remove();
+  if (!locked) return;
+  for (const control of Array.from(card.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement | HTMLSelectElement>("input, button, textarea, select"))) {
+    if (!control.closest(".keep-live")) control.disabled = true;
+  }
+  const note = paragraph("You already confirmed this step, so it is shown read-only. The workflow only moves forward. ", "lock-note keep-live");
+  const restart = el("button", "link-button", "Start a new basket"); restart.type = "button";
+  restart.addEventListener("click", () => { if (window.confirm("Start a new basket? This one stays as it is on Swiggy.")) window.location.reload(); });
+  note.append(restart);
+  (card.querySelector(".step-head") ?? card.firstElementChild)?.after(note);
+}
+
+for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>("#progress button"))) {
+  button.addEventListener("click", () => showStepIndex(Number(button.dataset.step)));
+}
+
+// ---- Shared helpers
 
 // Errors get their own box so they never read like ordinary progress text.
 function showError(target: HTMLElement, error: unknown, fallback: string): void {
@@ -55,7 +90,7 @@ function showError(target: HTMLElement, error: unknown, fallback: string): void 
   target.hidden = false;
 }
 
-// While a request runs, the button that started it shows it is busy and can't be pressed twice.
+// While a request runs, the button that started it shows a spinner and can't be pressed twice.
 function markBusy(button: HTMLButtonElement | null): () => void {
   if (!button) return () => undefined;
   const wasDisabled = button.disabled;
@@ -64,29 +99,24 @@ function markBusy(button: HTMLButtonElement | null): () => void {
   return () => { button.removeAttribute("aria-busy"); button.disabled = wasDisabled; };
 }
 
-const money = (value: string): string => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(value));
+const money = (value: string | number): string => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(value));
+const plain = (value: string | number): string => String(Number(value));
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
-  const done = markBusy(active);
-  try {
-    const response = await fetch(`${api}${path}`, init).catch(() => {
-      throw new Error("Could not reach the local API. Is the backend running on port 8000?");
-    });
-    if (response.status === 204) return undefined as T;
-    const payload = await response.json().catch(() => null) as unknown;
-    if (!response.ok) throw new Error(errorDetail(payload, response.status));
-    return payload as T;
-  } finally { done(); }
+  const response = await fetch(`${api}${path}`, init).catch(() => {
+    throw new Error("Could not reach the local API. Is the backend running on port 8000?");
+  });
+  if (response.status === 204) return undefined as T;
+  const payload = await response.json().catch(() => null) as unknown;
+  if (!response.ok) throw new Error(errorDetail(payload, response.status));
+  return payload as T;
 }
 
 // FastAPI sends a string for our own errors and a list of field errors for 422 validation.
 function errorDetail(payload: unknown, status: number): string {
   const detail = (payload as { detail?: unknown } | null)?.detail;
   if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) {
-    return detail.map((item) => (item as { msg?: string }).msg ?? "Invalid input").join("; ");
-  }
+  if (Array.isArray(detail)) return detail.map((item) => (item as { msg?: string }).msg ?? "Invalid input").join("; ");
   return `Request failed (${status})`;
 }
 
@@ -94,436 +124,730 @@ function jsonBody(value: unknown): RequestInit {
   return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) };
 }
 
-const isLive = (): boolean => (document.querySelector<HTMLSelectElement>("#retailer")!).value === "swiggy_instamart";
+const isLive = (): boolean => $<HTMLSelectElement>("#retailer").value === "swiggy_instamart";
 
 function paragraph(text: string, className?: string): HTMLParagraphElement {
   const element = document.createElement("p"); element.textContent = text; if (className) element.className = className; return element;
 }
 
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+// Shop names repeat the brand ("Del Monte Del Monte Sliced Olives"); show it once, apart.
+function productName(candidate: Candidate): string {
+  let name = candidate.display_name.trim();
+  const brand = (candidate.brand ?? "").trim();
+  if (brand) {
+    const lower = brand.toLocaleLowerCase();
+    while (name.toLocaleLowerCase().startsWith(`${lower} `)) name = name.slice(brand.length).trim();
+  }
+  return name;
+}
+
+const BASE: Record<string, [string, number]> = { g: ["g", 1], kg: ["g", 1000], ml: ["ml", 1], l: ["ml", 1000], piece: ["piece", 1] };
+function perUnitPrice(candidate: Candidate): string | null {
+  const base = BASE[candidate.pack_unit];
+  if (!base) return null;
+  const amount = Number(candidate.pack_quantity) * base[1];
+  if (!amount) return null;
+  if (base[0] === "piece") return amount > 1 ? `${money(Number(candidate.unit_price) / amount)} each` : null;
+  return `${money((Number(candidate.unit_price) / amount) * 100)} per 100 ${base[0]}`;
+}
+
+function inBase(quantity: number, unit: string): [string, number] | null {
+  const base = BASE[unit];
+  return base ? [base[0], quantity * base[1]] : null;
+}
+
+// ---- Swiggy connection, shown in the header on every step.
+async function refreshConnection(): Promise<boolean> {
+  const badge = $("#swiggy-badge");
+  const text = $("#swiggy-conn-text");
+  const link = $<HTMLAnchorElement>("#swiggy-connect");
+  try {
+    const connection = await apiRequest<{ connected: boolean }>("/api/v1/retailers/swiggy/status");
+    badge.textContent = connection.connected ? "Swiggy connected" : "Swiggy not connected";
+    badge.className = `conn-badge ${connection.connected ? "on" : "off"}`;
+    text.textContent = connection.connected ? "Your Swiggy account is connected." : "Connect your Swiggy account to search and order.";
+    text.className = connection.connected ? "ok" : "";
+    link.hidden = connection.connected;
+    return connection.connected;
+  } catch {
+    badge.textContent = "Backend offline";
+    badge.className = "conn-badge off";
+    text.textContent = "Could not reach the local API.";
+    return false;
+  }
+}
+
+async function refreshSwiggyAddresses(): Promise<void> {
+  const status = $("#swiggy-status");
+  const addressSelect = $<HTMLSelectElement>("#swiggy-address");
+  const done = markBusy($<HTMLButtonElement>("#refresh-swiggy-addresses"));
+  status.textContent = "Checking Swiggy connection…";
+  try {
+    if (!(await refreshConnection())) { status.textContent = "Finish connecting in the Swiggy tab, then press check again."; return; }
+    const addresses = await apiRequest<{ id: string; label: string }[]>("/api/v1/retailers/swiggy/addresses");
+    addressSelect.replaceChildren();
+    for (const address of addresses) {
+      const option = el("option", undefined, address.label); option.value = address.id; addressSelect.append(option);
+    }
+    status.textContent = addresses.length ? `${addresses.length} saved address${addresses.length === 1 ? "" : "es"} loaded from Swiggy.` : "No saved Swiggy addresses found.";
+  } catch (error) { showError(status, error, "Could not load Swiggy addresses."); }
+  finally { done(); }
+}
+
+$<HTMLButtonElement>("#refresh-swiggy-addresses").addEventListener("click", () => { void refreshSwiggyAddresses(); });
+// Coming back from the Swiggy sign-in tab refreshes the badge by itself.
+window.addEventListener("focus", () => { void refreshConnection(); });
+void refreshConnection();
+
+$<HTMLSelectElement>("#retailer").addEventListener("change", (event) => {
+  const swiggy = (event.currentTarget as HTMLSelectElement).value === "swiggy_instamart";
+  $("#swiggy-connect-panel").hidden = !swiggy;
+  $("#retailer-mode").classList.toggle("live", swiggy);
+  $("#retailer-mode").textContent = swiggy
+    ? "Swiggy uses your real account. Nothing in your Swiggy cart or orders changes until you approve that step."
+    : "Zepto catalogue, cart and order remain mock-only.";
+});
+
+// ---- Step 1: dish
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const dish = $<HTMLTextAreaElement>("#dish").value.trim();
+  const recipeUrl = $<HTMLInputElement>("#url").value.trim();
+  statusMessage.textContent = recipeUrl && !dish ? "Reading the recipe page…" : "Writing a recipe for your dish…";
+  const done = markBusy(form.querySelector<HTMLButtonElement>("button[type=submit]"));
+  try {
+    const payload = await apiRequest<Session>("/api/v1/sessions", jsonBody({ ...(dish ? { dish } : { recipe_url: recipeUrl }), servings: Number($<HTMLInputElement>("#servings").value) }));
+    sessionId = payload.session_id;
+    done();
+    statusMessage.textContent = "";
+    lockStep(0);
+    showRecipe(payload.recipe);
+  } catch (error) {
+    done();
+    showError(statusMessage, error, "Could not reach the local API.");
+  }
+});
+
+// ---- Step 2: recipe, as an editable table and a numbered list of steps
+const UNITS = ["", "g", "kg", "ml", "l", "tsp", "tbsp", "cup", "piece", "clove", "pinch", "bunch", "sprig", "can", "pack", "slice"];
+
+function ingredientRow(item: Ingredient): HTMLElement {
+  const row = el("div", "ing-row"); row.setAttribute("role", "row");
+  let icon = ingredientIcon(item.name, 22);
+  const quantity = el("input", "ing-qty"); quantity.type = "number"; quantity.min = "0"; quantity.step = "any";
+  quantity.value = item.quantity === null || item.quantity === undefined ? "" : plain(item.quantity); quantity.setAttribute("aria-label", "Quantity");
+  const unit = el("select", "ing-unit"); unit.setAttribute("aria-label", "Unit");
+  const units = item.unit && !UNITS.includes(item.unit) ? [...UNITS, item.unit] : UNITS;
+  for (const value of units) { const option = el("option", undefined, value || "-"); option.value = value; unit.append(option); }
+  unit.value = item.unit ?? "";
+  const name = el("input", "ing-name"); name.value = item.name; name.setAttribute("aria-label", "Ingredient");
+  name.addEventListener("input", () => { const next = ingredientIcon(name.value, 22); icon.replaceWith(next); icon = next; });
+  const note = el("input", "ing-note"); note.value = item.preparation_note ?? ""; note.placeholder = "note"; note.setAttribute("aria-label", "Note");
+  const remove = el("button", "icon-button", "×"); remove.type = "button"; remove.title = "Remove"; remove.setAttribute("aria-label", `Remove ${item.name}`);
+  remove.addEventListener("click", () => row.remove());
+  if (item.optional) row.classList.add("optional");
+  row.append(icon, quantity, unit, name, note, remove);
+  return row;
+}
+
+function stepItem(text: string): HTMLLIElement {
+  const li = el("li");
+  const area = el("textarea", "step-text"); area.value = text; area.rows = 1; area.setAttribute("aria-label", "Step");
+  const grow = (): void => { area.style.height = "auto"; area.style.height = `${area.scrollHeight + 2}px`; };
+  area.addEventListener("input", grow);
+  const remove = el("button", "icon-button", "×"); remove.type = "button"; remove.title = "Remove step"; remove.setAttribute("aria-label", "Remove step");
+  remove.addEventListener("click", () => li.remove());
+  li.append(area, remove);
+  requestAnimationFrame(grow);
+  return li;
+}
+
+function lineFor(item: Ingredient): string {
+  if (item.source_text) return item.source_text;
+  const many = Number(item.quantity ?? 0) > 1;
+  const unit = item.unit === "piece" ? "" : item.unit === "clove" && many ? "cloves" : item.unit ?? "";
+  const amount = [item.quantity === null || item.quantity === undefined ? "" : plain(item.quantity), unit].filter(Boolean).join(" ");
+  return `${amount ? `${amount} ` : ""}${item.name}${item.preparation_note ? `, ${item.preparation_note}` : ""}`;
+}
+
+function showRecipe(recipe: Recipe): void {
+  currentRecipe = recipe;
+  $<HTMLInputElement>("#title").value = recipe.title;
+  const table = $("#ingredient-table"); table.replaceChildren();
+  const head = el("div", "ing-row ing-head"); head.setAttribute("role", "row");
+  for (const label of ["", "Qty", "Unit", "Ingredient", "Note", ""]) head.append(el("span", undefined, label));
+  table.append(head);
+  for (const item of recipe.ingredients) table.append(ingredientRow(item));
+  const stepsList = $("#step-list"); stepsList.replaceChildren();
+  for (const text of recipe.instructions) stepsList.append(stepItem(text));
+  const image = $("#dish-image"); image.replaceChildren();
+  if (recipe.image_url) {
+    const img = el("img"); img.src = recipe.image_url; img.alt = recipe.title; img.referrerPolicy = "no-referrer";
+    img.addEventListener("error", () => { image.replaceChildren(iconSvg("pot", 56)); });
+    image.append(img);
+  } else image.append(iconSvg("pot", 56));
+  const meta = [`${recipe.servings} serving${recipe.servings === 1 ? "" : "s"}`, `${recipe.ingredients.length} ingredients`, `${recipe.instructions.length} steps`];
+  $("#recipe-meta").replaceChildren(document.createTextNode(meta.join(" · ")));
+  if (recipe.source_url) {
+    const link = el("a", undefined, "source"); link.href = recipe.source_url; link.target = "_blank"; link.rel = "noreferrer";
+    $("#recipe-meta").append(document.createTextNode(" · "), link);
+  }
+  showStep($("#recipe-card"));
+}
+
+$<HTMLButtonElement>("#add-ingredient").addEventListener("click", () => {
+  const row = ingredientRow({ name: "", quantity: null, unit: null, optional: false, preparation_note: null, source_text: null });
+  $("#ingredient-table").append(row); row.querySelector<HTMLInputElement>(".ing-qty")!.focus();
+});
+$<HTMLButtonElement>("#add-step").addEventListener("click", () => { const item = stepItem(""); $("#step-list").append(item); item.querySelector("textarea")!.focus(); });
+
+// "Edit as text" swaps the table for one line per ingredient, parsed again on the server.
+$<HTMLButtonElement>("#toggle-text").addEventListener("click", () => {
+  const text = $<HTMLTextAreaElement>("#ingredients");
+  const table = $("#ingredient-table");
+  const toText = text.hidden;
+  if (toText) {
+    text.value = tableIngredients().map(lineFor).join("\n");
+  } else {
+    const lines = text.value.split("\n").map((line) => line.trim()).filter(Boolean);
+    table.querySelectorAll(".ing-row:not(.ing-head)").forEach((row) => row.remove());
+    for (const line of lines) table.append(ingredientRow({ name: line, quantity: null, unit: null, optional: false, preparation_note: null, source_text: line }));
+  }
+  text.hidden = !toText; table.hidden = toText;
+  if (toText) text.style.height = `${Math.max(180, text.scrollHeight + 4)}px`;
+  $("#add-ingredient").hidden = toText;
+  $("#toggle-text").textContent = toText ? "Back to the table" : "Edit as text";
+});
+
+function tableIngredients(): Ingredient[] {
+  return Array.from(document.querySelectorAll<HTMLElement>("#ingredient-table .ing-row:not(.ing-head)")).map((row) => {
+    const name = row.querySelector<HTMLInputElement>(".ing-name")!.value.trim();
+    const quantity = row.querySelector<HTMLInputElement>(".ing-qty")!.value.trim();
+    const unit = row.querySelector<HTMLSelectElement>(".ing-unit")!.value;
+    const note = row.querySelector<HTMLInputElement>(".ing-note")!.value.trim();
+    // A row typed as one line ("2 onions, sliced") with no quantity is parsed on the server.
+    const asLine = !quantity && !unit && /^\d/.test(name);
+    return { name, quantity: quantity || null, unit: unit || null, optional: row.classList.contains("optional"), preparation_note: note || null, source_text: asLine ? name : null };
+  }).filter((item) => item.name !== "");
+}
+
+$<HTMLButtonElement>("#confirm").addEventListener("click", async () => {
+  const text = $<HTMLTextAreaElement>("#ingredients");
+  const ingredients = text.hidden
+    ? tableIngredients()
+    : text.value.split("\n").map((line) => line.trim()).filter(Boolean).map((source_text) => ({ name: source_text, quantity: null, unit: null, optional: false, preparation_note: null, source_text }));
+  const recipe: Recipe = {
+    title: $<HTMLInputElement>("#title").value.trim(),
+    servings: Number($<HTMLInputElement>("#servings").value),
+    ingredients,
+    instructions: Array.from(document.querySelectorAll<HTMLTextAreaElement>("#step-list textarea")).map((area) => area.value.trim()).filter(Boolean),
+    source_url: currentRecipe?.source_url ?? null,
+    image_url: currentRecipe?.image_url ?? null,
+  };
+  const message = $("#confirmed");
+  const done = markBusy($<HTMLButtonElement>("#confirm"));
+  try {
+    const confirmedSession = await apiRequest<Session>(`/api/v1/sessions/${sessionId}/recipe/confirm`, jsonBody({ recipe }));
+    done();
+    currentRecipe = confirmedSession.recipe;
+    populateRecipeIngredientChoices(confirmedSession.recipe.ingredients);
+    message.textContent = "";
+    lockStep(1);
+    showStep($("#pantry-card"));
+    await refreshPantry();
+  } catch (error) { done(); showError(message, error, "Could not reach the local API."); }
+});
+
+// ---- Step 3: pantry. Saved staples are names only; today's answers are what count.
+type Staple = { id: number; name: string; quantity: string | null; unit: string | null; last_confirmed: string | null };
+type Answer = "buy" | "some" | "enough";
+let staples: Staple[] = [];
+const answers = new Map<number, { answer: Answer; quantity: string }>();
+
+function ago(iso: string | null): string {
+  if (!iso) return "";
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+async function refreshPantry(): Promise<void> {
+  try { staples = await apiRequest<Staple[]>("/api/v1/pantry"); } catch { staples = []; }
+  const known = new Map(staples.map((item) => [item.name.trim().toLocaleLowerCase(), item]));
+  const list = $("#pantry-list"); list.replaceChildren();
+  let usual = 0;
+  recipeIngredients.forEach((ingredient, index) => {
+    const staple = known.get(ingredient.name.trim().toLocaleLowerCase());
+    if (staple) usual++;
+    const state = answers.get(index) ?? { answer: "buy" as Answer, quantity: "" };
+    answers.set(index, state);
+    const row = el("div", "pantry-item"); row.setAttribute("role", "listitem");
+    if (staple) row.classList.add("usual");
+    const text = el("div", "pantry-text");
+    text.append(el("strong", undefined, ingredient.name));
+    const amount = ingredient.quantity === null || ingredient.quantity === undefined ? "amount not given" : `recipe needs ${plain(ingredient.quantity)} ${ingredient.unit ?? ""}`.trim();
+    text.append(el("small", undefined, staple ? `${amount} · usually have, last said ${ago(staple.last_confirmed)}` : amount));
+    const choice = el("div", "segmented"); choice.setAttribute("role", "radiogroup"); choice.setAttribute("aria-label", `Do you have ${ingredient.name}?`);
+    const some = el("div", "some-amount");
+    const qty = el("input"); qty.type = "number"; qty.min = "0"; qty.step = "any"; qty.value = state.quantity; qty.placeholder = "how much"; qty.setAttribute("aria-label", `How much ${ingredient.name} you have`);
+    qty.addEventListener("input", () => { state.quantity = qty.value; });
+    some.append(qty, el("span", undefined, ingredient.unit ?? ""));
+    const options: [Answer, string][] = [["buy", "Buy"], ["some", "Some"], ["enough", "Have enough"]];
+    const buttons: HTMLButtonElement[] = [];
+    const paint = (): void => {
+      buttons.forEach((b) => { const on = b.dataset.answer === state.answer; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
+      some.hidden = state.answer !== "some";
+      row.dataset.answer = state.answer;
+    };
+    for (const [value, label] of options) {
+      if (value === "some" && (ingredient.quantity === null || ingredient.quantity === undefined)) continue;
+      const button = el("button", "seg", label); button.type = "button"; button.dataset.answer = value; button.setAttribute("role", "radio");
+      button.addEventListener("click", () => { state.answer = value; paint(); if (value === "some") qty.focus(); });
+      buttons.push(button); choice.append(button);
+    }
+    paint();
+    row.append(ingredientIcon(ingredient.name, 24), text, choice, some);
+    list.append(row);
+  });
+  $("#have-staples").hidden = usual === 0;
+  $("#have-staples").textContent = `I have my ${usual} usual staple${usual === 1 ? "" : "s"}`;
+  renderStaples();
+}
+
+function renderStaples(): void {
+  const manage = $("#staples-manage");
+  const target = $("#staple-list"); target.replaceChildren();
+  manage.hidden = staples.length === 0;
+  for (const staple of staples) {
+    const row = el("div", "staple-row");
+    row.append(ingredientIcon(staple.name, 18), el("span", undefined, staple.name), el("small", undefined, ago(staple.last_confirmed)));
+    const forget = el("button", "link-button", "Forget"); forget.type = "button";
+    forget.addEventListener("click", async () => {
+      try { await apiRequest(`/api/v1/pantry/${staple.id}`, { method: "DELETE" }); await refreshPantry(); }
+      catch (error) { showError($("#pantry-results"), error, "Could not forget that staple."); }
+    });
+    row.append(forget); target.append(row);
+  }
+}
+
+$<HTMLButtonElement>("#have-staples").addEventListener("click", () => {
+  const known = new Set(staples.map((item) => item.name.trim().toLocaleLowerCase()));
+  recipeIngredients.forEach((ingredient, index) => { if (known.has(ingredient.name.trim().toLocaleLowerCase())) answers.set(index, { answer: "enough", quantity: "" }); });
+  void refreshPantry();
+});
+
+function populateRecipeIngredientChoices(ingredients: Ingredient[]): void {
+  recipeIngredients = ingredients;
+  answers.clear();
+}
+
+let toBuyCount = 0;
+function showPantrySummary(items: Missing[]): void {
+  const target = $("#pantry-summary");
+  target.replaceChildren();
+  const covered = items.filter((item) => !item.uncertain && Number(item.missing_quantity ?? 0) <= 0).length;
+  const missing = items.filter((item) => !item.uncertain && Number(item.missing_quantity ?? 0) > 0).length;
+  const uncertain = items.filter((item) => item.uncertain).length;
+  toBuyCount = missing;
+  const heading = el("h3", undefined, `${missing} to buy · ${covered} in your pantry${uncertain ? ` · ${uncertain} with no amount` : ""}`);
+  const details = el("details", "ingredient-breakdown keep-live");
+  details.append(el("summary", undefined, "See every ingredient"));
+  const list = el("div", "ingredient-status-list");
+  for (const item of items) {
+    const isCovered = (item as Missing & { enough?: boolean }).enough || (!item.uncertain && Number(item.missing_quantity ?? 0) <= 0);
+    const row = el("div", `ingredient-status ${item.uncertain ? "needs-review" : isCovered ? "covered" : "to-buy"}`);
+    const name = el("strong"); name.append(ingredientIcon(item.name, 16), document.createTextNode(` ${item.name}`));
+    const amount = el("span", undefined, (item as Missing & { enough?: boolean }).enough ? "You have enough" : item.uncertain ? "No amount, not searched" : isCovered ? "In your pantry" : `Need ${plain(item.missing_quantity ?? 0)} ${item.unit ?? ""}`.trim());
+    row.append(name, amount); list.append(row);
+  }
+  details.append(list);
+  target.append(heading, details); target.hidden = false;
+}
+
+async function checkPantry(assumeNone: boolean, button: HTMLButtonElement): Promise<void> {
+  const pantryTarget = $("#pantry-results");
+  const have: { name: string; quantity: string | null; unit: string | null }[] = [];
+  for (const [index, state] of answers) {
+    const ingredient = recipeIngredients[index];
+    if (!ingredient || state.answer === "buy") continue;
+    if (state.answer === "some") {
+      if (!state.quantity || Number(state.quantity) <= 0) continue;
+      have.push({ name: ingredient.name, quantity: state.quantity, unit: ingredient.unit });
+    } else have.push({ name: ingredient.name, quantity: null, unit: ingredient.unit });
+  }
+  pantryTarget.textContent = "Working out what to buy…";
+  const done = markBusy(button);
+  try {
+    const missing = await apiRequest<Missing[]>(`/api/v1/sessions/${sessionId}/pantry/check`, jsonBody({ assume_none: assumeNone, have: assumeNone ? [] : have, remember: $<HTMLInputElement>("#remember-staples").checked }));
+    done();
+    pantryTarget.textContent = "";
+    showPantrySummary(missing);
+    lockStep(2);
+    showStep($("#shopping-card"));
+    if (isLive()) void refreshSwiggyAddresses();
+  } catch (error) { done(); showError(pantryTarget, error, "Pantry check failed."); }
+}
+
+$<HTMLButtonElement>("#check-pantry").addEventListener("click", (event) => { void checkPantry(false, event.currentTarget as HTMLButtonElement); });
+$<HTMLButtonElement>("#check-none").addEventListener("click", (event) => { void checkPantry(true, event.currentTarget as HTMLButtonElement); });
+
+// ---- Step 4: products, one ingredient at a time, Next at the top
+$<HTMLButtonElement>("#search-products").addEventListener("click", async () => {
+  const button = $<HTMLButtonElement>("#search-products");
+  const resultTarget = $("#product-results");
+  const progress = $("#search-progress");
+  const progressText = $("#search-progress-text");
+  resultTarget.replaceChildren();
+  $("#product-area").hidden = true;
+  selectedProducts.clear(); productGroups = []; activeProductIndex = 0;
+  const done = markBusy(button);
+  const started = Date.now();
+  const what = `${isLive() ? "Searching Swiggy" : "Searching the mock shop"}${toBuyCount ? ` for ${toBuyCount} ingredient${toBuyCount === 1 ? "" : "s"}` : ""}`;
+  progressText.textContent = `${what}…`;
+  progress.hidden = false;
+  const tick = window.setInterval(() => { progressText.textContent = `${what}… ${Math.round((Date.now() - started) / 1000)} s`; }, 1000);
+  try {
+    const retailer = $<HTMLSelectElement>("#retailer").value;
+    await apiRequest(`/api/v1/sessions/${sessionId}/retailer`, jsonBody({ retailer }));
+    const address_id = retailer === "swiggy_instamart" ? $<HTMLSelectElement>("#swiggy-address").value : null;
+    productGroups = await apiRequest<ProductResults[]>(`/api/v1/sessions/${sessionId}/products/search`, jsonBody({ address_id }));
+    // Suggestions start selected: the agent's pick first, else the best value. You confirm on Review.
+    productGroups.forEach((group, index) => {
+      if (group.pick_product_id) selectedProducts.set(index, { retailer_product_id: group.pick_product_id, quantity: group.pick_quantity ?? 1, why: "agent" });
+      else if (group.best_value_product_id) selectedProducts.set(index, { retailer_product_id: group.best_value_product_id, quantity: group.best_value_quantity ?? 1, why: "value" });
+    });
+    progress.hidden = true;
+    $("#product-area").hidden = false;
+    renderProductGroup();
+  } catch (error) {
+    progress.hidden = true;
+    $("#product-area").hidden = false;
+    $("#product-area").querySelectorAll<HTMLElement>(".product-pager, #ingredient-chips, #preview-cart").forEach((node) => { node.hidden = true; });
+    showError(resultTarget, error, "Product search failed.");
+  } finally { window.clearInterval(tick); done(); }
+});
+
+function renderChips(): void {
+  const chips = $("#ingredient-chips"); chips.replaceChildren(); chips.hidden = false;
+  productGroups.forEach((group, index) => {
+    const chip = el("button", "chip"); chip.type = "button";
+    const state = group.candidates.length === 0 ? "none" : selectedProducts.has(index) ? "picked" : "open";
+    chip.classList.add(state);
+    if (index === activeProductIndex) chip.classList.add("active");
+    chip.title = state === "none" ? "Not available" : state === "picked" ? "Picked" : "Not picked yet";
+    chip.append(ingredientIcon(group.ingredient_name, 16), el("span", undefined, group.ingredient_name));
+    if (state === "picked") chip.append(iconSvg("check", 14));
+    chip.addEventListener("click", () => { activeProductIndex = index; renderProductGroup(); });
+    chips.append(chip);
+  });
+}
+
+function stepper(value: number, onChange: (next: number) => void): HTMLElement {
+  const box = el("div", "stepper");
+  const minus = el("button", "icon-button", "−"); minus.type = "button"; minus.setAttribute("aria-label", "One pack fewer");
+  const input = el("input"); input.type = "number"; input.min = "1"; input.max = "50"; input.value = String(value); input.setAttribute("aria-label", "Number of packs");
+  const plus = el("button", "icon-button", "+"); plus.type = "button"; plus.setAttribute("aria-label", "One pack more");
+  const set = (next: number): void => { const clamped = Math.min(50, Math.max(1, Math.round(next) || 1)); input.value = String(clamped); onChange(clamped); };
+  minus.addEventListener("click", (event) => { event.preventDefault(); set(Number(input.value) - 1); });
+  plus.addEventListener("click", (event) => { event.preventDefault(); set(Number(input.value) + 1); });
+  input.addEventListener("change", () => set(Number(input.value)));
+  box.append(minus, input, plus);
+  return box;
+}
+
+function packsText(packs: number, price: string): string {
+  return packs > 1 ? `${packs} packs · ${money(Number(price) * packs)}` : "1 pack";
+}
+
+function renderProductGroup(): void {
+  const target = $("#product-results");
+  target.replaceChildren();
+  const pager = document.querySelector<HTMLElement>("#product-area .product-pager")!;
+  const preview = $<HTMLButtonElement>("#preview-cart");
+  if (productGroups.length === 0) {
+    target.append(paragraph("Nothing is missing from the pantry.", "empty"));
+    pager.hidden = true; preview.hidden = true; $("#ingredient-chips").hidden = true; return;
+  }
+  renderChips();
+  const item = productGroups[activeProductIndex];
+  const head = el("div", "ingredient-head");
+  head.append(ingredientIcon(item.ingredient_name, 28));
+  const headText = el("div");
+  headText.append(el("h3", undefined, item.ingredient_name), el("p", "meta", `Need ${plain(item.missing_quantity)} ${item.unit}${item.query ? ` · also searched “${item.query}”` : ""}`));
+  head.append(headText);
+  target.append(head);
+  if (item.candidates.length === 0) {
+    const hidden = item.hidden ? ` ${item.hidden} result${item.hidden === 1 ? "" : "s"} did not match and ${item.hidden === 1 ? "was" : "were"} hidden.` : "";
+    target.append(paragraph(isLive() ? `Not available on Swiggy here.${hidden} Skip it, or buy it elsewhere.` : `Not in the mock catalogue.${hidden}`, "not-available"));
+  }
+  const list = el("div", "candidates"); list.setAttribute("role", "radiogroup"); list.setAttribute("aria-label", `Products for ${item.ingredient_name}`);
+  for (const candidate of item.candidates) {
+    const saved = selectedProducts.get(activeProductIndex);
+    const chosen = saved?.retailer_product_id === candidate.retailer_product_id;
+    const option = el("label", "candidate");
+    if (chosen) option.classList.add("chosen");
+    if (!candidate.available) option.classList.add("out");
+    const radio = el("input"); radio.type = "radio"; radio.name = `ingredient-${activeProductIndex}`; radio.value = candidate.retailer_product_id; radio.checked = chosen; radio.disabled = !candidate.available;
+    const media = el("div", "media");
+    if (candidate.image_url) { const img = el("img"); img.src = candidate.image_url; img.alt = ""; img.referrerPolicy = "no-referrer"; img.addEventListener("error", () => media.replaceChildren(ingredientIcon(item.ingredient_name, 26))); media.append(img); }
+    else media.append(ingredientIcon(item.ingredient_name, 26));
+    const body = el("div", "cand-body");
+    if (candidate.brand) body.append(el("span", "brand", candidate.brand));
+    body.append(el("span", "pname", productName(candidate)));
+    const facts = el("div", "facts");
+    facts.append(el("span", "size", `${plain(candidate.pack_quantity)} ${candidate.pack_unit}`));
+    const unitPrice = perUnitPrice(candidate); if (unitPrice) facts.append(el("span", "unit-price", unitPrice));
+    if (!candidate.available) facts.append(el("span", "badge out", "Out of stock"));
+    body.append(facts);
+    const badges = el("div", "badges");
+    if (item.pick_product_id === candidate.retailer_product_id) badges.append(el("span", "badge agent", `Agent's pick${item.pick_reason ? `: ${item.pick_reason}` : ""}`));
+    if (item.best_value_product_id === candidate.retailer_product_id) badges.append(el("span", "badge value", `Best value${item.best_value_note ? `: ${item.best_value_note}` : ""}`));
+    if (badges.childElementCount) body.append(badges);
+    const side = el("div", "cand-side");
+    side.append(el("span", "price", money(candidate.unit_price)));
+    const packs = chosen ? saved!.quantity : candidate.recommended_quantity ?? 1;
+    const total = el("span", "line-total", packsText(packs, candidate.unit_price));
+    const step = stepper(packs, (next) => {
+      total.textContent = packsText(next, candidate.unit_price);
+      if (radio.checked) selectedProducts.set(activeProductIndex, { retailer_product_id: candidate.retailer_product_id, quantity: next, why: "you" });
+    });
+    side.append(step, total);
+    radio.addEventListener("change", () => {
+      selectedProducts.set(activeProductIndex, { retailer_product_id: candidate.retailer_product_id, quantity: Number(step.querySelector("input")!.value), why: "you" });
+      list.querySelectorAll(".candidate").forEach((node) => node.classList.toggle("chosen", node === option));
+      renderChips();
+      preview.textContent = `Review my basket (${selectedProducts.size} of ${productGroups.length} picked)`;
+    });
+    option.append(radio, media, body, side);
+    list.append(option);
+  }
+  target.append(list);
+  if (selectedProducts.has(activeProductIndex)) {
+    const skip = el("button", "link-button", "Don't buy this one"); skip.type = "button";
+    skip.addEventListener("click", () => { selectedProducts.delete(activeProductIndex); renderProductGroup(); });
+    target.append(skip);
+  }
+  pager.hidden = false;
+  $("#product-position").textContent = `Ingredient ${activeProductIndex + 1} of ${productGroups.length}`;
+  $<HTMLButtonElement>("#product-prev").disabled = activeProductIndex === 0;
+  $<HTMLButtonElement>("#product-next").disabled = activeProductIndex === productGroups.length - 1;
+  preview.hidden = false;
+  preview.textContent = `Review my basket (${selectedProducts.size} of ${productGroups.length} picked)`;
+}
+
+$<HTMLButtonElement>("#product-prev").addEventListener("click", () => { activeProductIndex--; renderProductGroup(); });
+$<HTMLButtonElement>("#product-next").addEventListener("click", () => { activeProductIndex++; renderProductGroup(); });
+
+// ---- Step 5: review, the recipe's need next to what you picked
+function renderCompare(): void {
+  const target = $("#compare"); target.replaceChildren();
+  const head = el("div", "cmp-row cmp-head"); head.setAttribute("role", "row");
+  for (const label of ["Recipe needs", "You're buying", "Cost"]) head.append(el("span", undefined, label));
+  target.append(head);
+  let total = 0;
+  productGroups.forEach((group, index) => {
+    const row = el("div", "cmp-row"); row.setAttribute("role", "row");
+    const need = el("span", "cmp-need"); need.append(ingredientIcon(group.ingredient_name, 18), el("span", undefined, `${group.ingredient_name}, ${plain(group.missing_quantity)} ${group.unit}`));
+    const pick = selectedProducts.get(index);
+    const candidate = pick ? group.candidates.find((c) => c.retailer_product_id === pick.retailer_product_id) : undefined;
+    if (!pick || !candidate) {
+      row.classList.add("skipped");
+      row.append(need, el("span", "cmp-buy", group.candidates.length ? "Not buying" : "Not available"), el("span", "cmp-cost", "-"));
+    } else {
+      const cost = Number(candidate.unit_price) * pick.quantity; total += cost;
+      const buy = el("span", "cmp-buy");
+      buy.append(el("strong", undefined, `${pick.quantity} × ${candidate.brand ? `${candidate.brand} ` : ""}${productName(candidate)}`), el("small", undefined, `${plain(candidate.pack_quantity)} ${candidate.pack_unit} each`));
+      const needBase = inBase(Number(group.missing_quantity), group.unit);
+      const haveBase = inBase(Number(candidate.pack_quantity) * pick.quantity, candidate.pack_unit);
+      let fit = "Check the amount";
+      if (needBase && haveBase && needBase[0] === haveBase[0]) fit = haveBase[1] >= needBase[1] ? (haveBase[1] > needBase[1] * 2 ? "Covers it, with plenty left" : "Covers it") : "Less than the recipe needs";
+      buy.append(el("small", `fit ${fit.startsWith("Less") ? "short" : fit.startsWith("Covers") ? "ok" : ""}`, fit));
+      buy.append(el("small", "why", pick.why === "agent" ? "Agent's pick" : pick.why === "value" ? "Best value" : "Your pick"));
+      row.append(need, buy, el("span", "cmp-cost", money(cost)));
+    }
+    target.append(row);
+  });
+  const foot = el("div", "cmp-row cmp-foot"); foot.append(el("span", undefined, "From search prices"), el("span"), el("span", "cmp-cost", money(total)));
+  target.append(foot);
+}
+
 function renderCart(target: HTMLElement, cart: Cart): void {
   target.replaceChildren();
-  const heading = document.createElement("h3");
-  heading.textContent = cart.live ? (cart.estimated ? "Your Swiggy cart after the update" : "Your Swiggy cart now") : "Exact cart contents";
-  target.append(heading);
-  if (cart.replaces && cart.replaces.length) {
-    target.append(paragraph(`Your Swiggy cart already has ${cart.replaces.join(", ")}. Approving replaces the whole cart with the items below.`, "warning"));
-  }
-  const list = document.createElement("ul");
+  target.append(el("h3", undefined, cart.live ? (cart.estimated ? "Your Swiggy cart after the update" : "Your Swiggy cart now") : "Exact cart contents"));
+  if (cart.replaces && cart.replaces.length) target.append(paragraph(`Your Swiggy cart already has ${cart.replaces.join(", ")}. Approving replaces the whole cart with the items below.`, "warning"));
+  const list = el("ul");
   for (const item of cart.items) {
-    const row = document.createElement("li");
-    row.textContent = `${item.quantity} × ${item.product.brand ? `${item.product.brand} ` : ""}${item.product.display_name} (${item.product.pack_quantity} ${item.product.pack_unit}) — ${money(item.line_total)}`;
+    const row = el("li");
+    row.append(ingredientIcon(item.product.ingredient_name, 16), el("span", "what", `${item.quantity} × ${item.product.brand ? `${item.product.brand} ` : ""}${productName(item.product)} (${plain(item.product.pack_quantity)} ${item.product.pack_unit})`), el("span", "amount", money(item.line_total)));
     list.append(row);
   }
   target.append(list);
   if (cart.bill_lines && cart.bill_lines.length) {
-    const bill = document.createElement("dl"); bill.className = "bill";
-    for (const line of cart.bill_lines) {
-      const term = document.createElement("dt"); term.textContent = line.label;
-      const value = document.createElement("dd"); value.textContent = line.value;
-      bill.append(term, value);
-    }
+    const bill = el("dl", "bill");
+    for (const line of cart.bill_lines) bill.append(el("dt", undefined, line.label), el("dd", undefined, line.value));
     target.append(bill);
   }
-  const total = paragraph("", "total");
-  const totalLabel = document.createElement("span"); totalLabel.textContent = cart.estimated ? "Estimated total" : "To pay";
-  const totalValue = document.createElement("span"); totalValue.textContent = money(cart.payable_amount);
-  total.replaceChildren(totalLabel, totalValue);
+  const total = el("p", "total");
+  total.append(el("span", undefined, cart.estimated ? "Estimated total" : "To pay"), el("span", undefined, money(cart.payable_amount)));
   target.append(total);
   if (cart.address_label) target.append(paragraph(`Delivering to: ${cart.address_label}`));
   for (const notice of cart.notices ?? []) target.append(paragraph(notice, "warning"));
 }
 
-function showRecipe(recipe: Recipe): void {
-  (document.querySelector<HTMLInputElement>("#title")!).value = recipe.title;
-  (document.querySelector<HTMLTextAreaElement>("#ingredients")!).value = recipe.ingredients.map((item) => item.source_text ?? [item.quantity, item.unit, item.name].filter(Boolean).join(" ")).join("\n");
-  (document.querySelector<HTMLTextAreaElement>("#instructions")!).value = recipe.instructions.join("\n");
-  showStep(card);
-}
-
-function unitSelect(value: string | null): HTMLSelectElement {
-  const select = document.createElement("select");
-  for (const unit of ["ml", "l", "g", "kg", "tsp", "tbsp", "piece", "clove"]) {
-    const option = document.createElement("option"); option.value = unit; option.textContent = unit; select.append(option);
-  }
-  if (value && !Array.from(select.options).some((option) => option.value === value)) {
-    const option = document.createElement("option"); option.value = value; option.textContent = value; select.append(option);
-  }
-  if (value) select.value = value;
-  return select;
-}
-
-async function refreshPantry(): Promise<void> {
-  const target = document.querySelector<HTMLElement>("#pantry-items")!;
-  target.replaceChildren();
-  const items = await apiRequest<PantryItem[]>("/api/v1/pantry");
-  const recipeNames = new Set(recipeIngredients.map((ingredient) => ingredient.name.trim().toLocaleLowerCase()));
-  const relevantItems = items.filter((item) => recipeNames.has(item.name.trim().toLocaleLowerCase()));
-  for (const item of relevantItems) {
-    const row = document.createElement("div"); row.className = "pantry-row";
-    const name = document.createElement("input"); name.value = item.name; name.setAttribute("aria-label", "Pantry ingredient");
-    const quantity = document.createElement("input"); quantity.type = "number"; quantity.min = "0"; quantity.step = "any"; quantity.value = item.quantity; quantity.setAttribute("aria-label", "Pantry quantity");
-    const unit = unitSelect(item.unit); unit.setAttribute("aria-label", "Pantry unit");
-    const save = document.createElement("button"); save.type = "button"; save.className = "secondary"; save.textContent = "Save";
-    save.addEventListener("click", async () => {
-      try {
-        await apiRequest(`/api/v1/pantry/${item.id}`, { ...jsonBody({ name: name.value, quantity: quantity.value, unit: unit.value }), method: "PUT" });
-        await refreshPantry();
-      } catch (error) { showError((document.querySelector<HTMLElement>("#pantry-results")!), error, "Could not update pantry."); }
-    });
-    const remove = document.createElement("button"); remove.type = "button"; remove.className = "secondary"; remove.textContent = "Remove";
-    remove.addEventListener("click", async () => {
-      try { await apiRequest(`/api/v1/pantry/${item.id}`, { method: "DELETE" }); await refreshPantry(); }
-      catch (error) { showError((document.querySelector<HTMLElement>("#pantry-results")!), error, "Could not remove pantry item."); }
-    });
-    const actions = document.createElement("div"); actions.className = "actions"; actions.append(save, remove);
-    row.append(name, quantity, unit, actions); target.append(row);
-  }
-  if (relevantItems.length === 0) {
-    const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No matching items saved yet. Add what you have, or choose “I have none of these”.";
-    target.append(empty);
-  }
-}
-
-function populateRecipeIngredientChoices(ingredients: Ingredient[]): void {
-  recipeIngredients = ingredients;
-  const select = document.querySelector<HTMLSelectElement>("#pantry-name")!;
-  select.replaceChildren();
-  const prompt = document.createElement("option"); prompt.value = ""; prompt.textContent = "Choose an ingredient"; select.append(prompt);
-  for (const [index, ingredient] of ingredients.entries()) {
-    const option = document.createElement("option");
-    option.value = String(index);
-    option.textContent = ingredient.name;
-    select.append(option);
-  }
-  select.value = "";
-}
-
-function showPantrySummary(items: Missing[]): void {
-  const target = document.querySelector<HTMLElement>("#pantry-summary")!;
-  target.replaceChildren();
-  const covered = items.filter((item) => !item.uncertain && Number(item.missing_quantity ?? 0) <= 0).length;
-  const missing = items.filter((item) => !item.uncertain && Number(item.missing_quantity ?? 0) > 0).length;
-  const uncertain = items.filter((item) => item.uncertain).length;
-  const heading = document.createElement("h3");
-  heading.textContent = `${covered} of ${items.length} ingredients covered`;
-  const detail = document.createElement("p"); detail.className = "summary-counts";
-  detail.textContent = `${missing} to buy${uncertain ? ` · ${uncertain} need a quantity check` : ""}`;
-  const details = document.createElement("details"); details.className = "ingredient-breakdown";
-  const summary = document.createElement("summary"); summary.textContent = "See ingredient breakdown";
-  const list = document.createElement("div"); list.className = "ingredient-status-list";
-  for (const item of items) {
-    const row = document.createElement("div"); row.className = "ingredient-status";
-    const isCovered = !item.uncertain && Number(item.missing_quantity ?? 0) <= 0;
-    row.classList.add(item.uncertain ? "needs-review" : isCovered ? "covered" : "to-buy");
-    const name = document.createElement("strong"); name.textContent = item.name;
-    const amount = document.createElement("span");
-    amount.textContent = item.uncertain ? "Check amount" : isCovered ? "In your pantry" : `Need ${item.missing_quantity} ${item.unit ?? ""}`.trim();
-    row.append(name, amount); list.append(row);
-  }
-  details.append(summary, list);
-  target.append(heading, detail, details); target.hidden = false;
-}
-
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const dish = (document.querySelector<HTMLTextAreaElement>("#dish")!).value.trim();
-  const recipeUrl = (document.querySelector<HTMLInputElement>("#url")!).value.trim();
-  statusMessage.textContent = "Creating recipe…";
-  const done = markBusy(form.querySelector<HTMLButtonElement>("button[type=submit]"));
-  try {
-    const response = await fetch(`${api}/api/v1/sessions`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...(dish ? { dish } : { recipe_url: recipeUrl }), servings: Number((document.querySelector<HTMLInputElement>("#servings")!).value) }),
-    });
-    const payload = await response.json().catch(() => null) as Session | null;
-    if (!response.ok || !payload || !("recipe" in payload)) throw new Error(errorDetail(payload, response.status));
-    sessionId = payload.session_id;
-    showRecipe(payload.recipe);
-    statusMessage.textContent = "Review and edit the recipe below.";
-  } catch (error) {
-    showError(statusMessage, error, "Could not reach the local API.");
-  } finally { done(); }
-});
-
-document.querySelector<HTMLButtonElement>("#confirm")!.addEventListener("click", async () => {
-  const recipe: Recipe = {
-    title: (document.querySelector<HTMLInputElement>("#title")!).value.trim(),
-    servings: Number((document.querySelector<HTMLInputElement>("#servings")!).value),
-    ingredients: (document.querySelector<HTMLTextAreaElement>("#ingredients")!).value.split("\n").filter(Boolean).map((source_text) => ({ name: source_text, quantity: null, unit: null, optional: false, preparation_note: null, source_text })),
-    instructions: (document.querySelector<HTMLTextAreaElement>("#instructions")!).value.split("\n").filter(Boolean),
-  };
-  const message = document.querySelector<HTMLElement>("#confirmed")!;
-  try {
-    const confirmedSession = await apiRequest<Session>(`/api/v1/sessions/${sessionId}/recipe/confirm`, jsonBody({ recipe }));
-    populateRecipeIngredientChoices(confirmedSession.recipe.ingredients);
-    message.textContent = "Recipe confirmed.";
-    showStep(document.querySelector<HTMLElement>("#pantry-card")!);
-    await refreshPantry();
-  } catch (error) { showError(message, error, "Could not reach the local API."); }
-});
-
-document.querySelector<HTMLFormElement>("#pantry-form")!.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const selected = document.querySelector<HTMLSelectElement>("#pantry-name")!;
-  const ingredient = recipeIngredients[Number(selected.value)];
-  if (!ingredient) return;
-  try {
-    await apiRequest("/api/v1/pantry", jsonBody({
-      name: ingredient.name,
-      quantity: (document.querySelector<HTMLInputElement>("#pantry-quantity")!).value,
-      unit: (document.querySelector<HTMLSelectElement>("#pantry-unit")!).value,
-    }));
-    (document.querySelector<HTMLFormElement>("#pantry-form")!).reset();
-    await refreshPantry();
-  } catch (error) { showError((document.querySelector<HTMLElement>("#pantry-results")!), error, "Could not add pantry item."); }
-});
-
-document.querySelector<HTMLSelectElement>("#pantry-name")!.addEventListener("change", (event) => {
-  const select = event.currentTarget as HTMLSelectElement;
-  if (!select.value) return;
-  const ingredient = recipeIngredients[Number(select.value)];
-  if (!ingredient) return;
-  const unit = document.querySelector<HTMLSelectElement>("#pantry-unit")!;
-  if (ingredient.unit && Array.from(unit.options).some((option) => option.value === ingredient.unit)) unit.value = ingredient.unit;
-});
-
-async function checkPantry(assumeNone: boolean): Promise<void> {
-  const pantryTarget = document.querySelector<HTMLElement>("#pantry-results")!;
-  pantryTarget.textContent = "Checking recipe ingredients…";
-  try {
-    const missing = await apiRequest<Missing[]>(`/api/v1/sessions/${sessionId}/pantry/check`, jsonBody({ assume_none: assumeNone }));
-    showPantrySummary(missing);
-    showStep(document.querySelector<HTMLElement>("#shopping-card")!);
-  } catch (error) { showError(pantryTarget, error, "Pantry check failed."); }
-}
-
-document.querySelector<HTMLButtonElement>("#check-pantry")!.addEventListener("click", () => checkPantry(false));
-document.querySelector<HTMLButtonElement>("#check-none")!.addEventListener("click", () => checkPantry(true));
-
-document.querySelector<HTMLButtonElement>("#search-products")!.addEventListener("click", async () => {
-  const resultTarget = document.querySelector<HTMLElement>("#product-results")!;
-  resultTarget.replaceChildren();
-  selectedProducts.clear();
-  productGroups = [];
-  activeProductIndex = 0;
-  document.querySelector<HTMLElement>("#cart-preview")!.hidden = true;
-  document.querySelector<HTMLButtonElement>("#approve-cart")!.hidden = true;
-  try {
-    const retailer = (document.querySelector<HTMLSelectElement>("#retailer")!).value;
-    await apiRequest(`/api/v1/sessions/${sessionId}/retailer`, jsonBody({ retailer }));
-    const address_id = retailer === "swiggy_instamart" ? (document.querySelector<HTMLSelectElement>("#swiggy-address")!).value : null;
-    productGroups = await apiRequest<ProductResults[]>(`/api/v1/sessions/${sessionId}/products/search`, jsonBody({ address_id }));
-    // The agent's suggestions start selected; the person can change any of them.
-    productGroups.forEach((group, index) => {
-      if (group.pick_product_id) selectedProducts.set(index, { retailer_product_id: group.pick_product_id, quantity: group.pick_quantity ?? 1 });
-    });
-    renderProductGroup();
-  } catch (error) {
-    showError(resultTarget, error, "Product search failed.");
-  }
-});
-
-function renderProductGroup(): void {
-  const target = document.querySelector<HTMLElement>("#product-results")!;
-  target.replaceChildren();
-  const pager = document.querySelector<HTMLElement>("#product-pager")!;
-  const preview = document.querySelector<HTMLButtonElement>("#preview-cart")!;
-  if (productGroups.length === 0) {
-    const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "Nothing is missing from the pantry."; target.append(empty);
-    pager.hidden = true; preview.hidden = true; return;
-  }
-  const item = productGroups[activeProductIndex];
-  const group = document.createElement("fieldset");
-  const legend = document.createElement("legend"); legend.textContent = `${item.ingredient_name} · need ${item.missing_quantity} ${item.unit}`; group.append(legend);
-  if (item.candidates.length === 0) {
-    const unavailable = document.createElement("p"); const dropped = item.hidden ? ` ${item.hidden} result${item.hidden === 1 ? "" : "s"} did not match and ${item.hidden === 1 ? "was" : "were"} hidden.` : ""; unavailable.textContent = isLive() ? `Not available on Swiggy here.${dropped} You can skip it.` : `Not in the mock catalogue.${dropped}`; unavailable.className = "warning"; group.append(unavailable);
-  }
-  for (const candidate of item.candidates) {
-    const label = document.createElement("label"); label.className = "candidate";
-    const radio = document.createElement("input"); radio.type = "radio"; radio.name = `ingredient-${activeProductIndex}`; radio.value = candidate.retailer_product_id;
-    const saved = selectedProducts.get(activeProductIndex);
-    radio.checked = saved?.retailer_product_id === candidate.retailer_product_id;
-    const text = document.createTextNode(`${candidate.brand ? `${candidate.brand} ` : ""}${candidate.display_name} — ${candidate.pack_quantity} ${candidate.pack_unit} — ${money(candidate.unit_price)}`);
-    const detail = document.createElement("small"); detail.textContent = candidate.reason;
-    const quantityLabel = document.createElement("small"); quantityLabel.textContent = "Number of packs";
-    const quantity = document.createElement("input"); quantity.type = "number"; quantity.min = "1"; quantity.max = "50"; quantity.value = saved?.retailer_product_id === candidate.retailer_product_id ? String(saved.quantity) : String(candidate.recommended_quantity ?? 1);
-    if (candidate.estimated_total) detail.textContent += ` · suggested ${candidate.recommended_quantity} pack${candidate.recommended_quantity === 1 ? "" : "s"}, about ${money(candidate.estimated_total)} total`;
-    radio.addEventListener("change", () => { selectedProducts.set(activeProductIndex, { retailer_product_id: candidate.retailer_product_id, quantity: Number(quantity.value) }); });
-    quantity.addEventListener("input", () => { if (radio.checked) selectedProducts.set(activeProductIndex, { retailer_product_id: candidate.retailer_product_id, quantity: Number(quantity.value) }); });
-    const badges: HTMLElement[] = [];
-    if (item.pick_product_id === candidate.retailer_product_id) {
-      label.classList.add("picked");
-      const pick = document.createElement("small"); pick.className = "agent-pick";
-      pick.textContent = `Agent's pick: ${item.pick_reason ?? "best match"}`;
-      badges.push(pick);
-    }
-    if (item.best_value_product_id === candidate.retailer_product_id && item.best_value_note) {
-      const value = document.createElement("small"); value.className = "agent-pick";
-      value.textContent = `Best value: ${item.best_value_note}`;
-      badges.push(value);
-    }
-    label.append(radio, text, ...badges, detail, quantityLabel, quantity);
-    group.append(label);
-  }
-  target.append(group);
-  pager.hidden = false;
-  document.querySelector<HTMLElement>("#product-position")!.textContent = `Ingredient ${activeProductIndex + 1} of ${productGroups.length}`;
-  document.querySelector<HTMLButtonElement>("#product-prev")!.disabled = activeProductIndex === 0;
-  document.querySelector<HTMLButtonElement>("#product-next")!.hidden = activeProductIndex === productGroups.length - 1;
-  preview.hidden = activeProductIndex !== productGroups.length - 1;
-}
-
-document.querySelector<HTMLButtonElement>("#product-prev")!.addEventListener("click", () => { activeProductIndex--; renderProductGroup(); });
-document.querySelector<HTMLButtonElement>("#product-next")!.addEventListener("click", () => { activeProductIndex++; renderProductGroup(); });
-
-async function refreshSwiggyAddresses(): Promise<void> {
-  const status = document.querySelector<HTMLElement>("#swiggy-status")!;
-  const addressSelect = document.querySelector<HTMLSelectElement>("#swiggy-address")!;
-  status.textContent = "Checking Swiggy connection…";
-  try {
-    const connection = await apiRequest<{ connected: boolean }>("/api/v1/retailers/swiggy/status");
-    if (!connection.connected) { status.textContent = "Connect your Swiggy account in the new tab first."; return; }
-    const addresses = await apiRequest<{ id: string; label: string }[]>("/api/v1/retailers/swiggy/addresses");
-    addressSelect.replaceChildren();
-    for (const address of addresses) {
-      const option = document.createElement("option"); option.value = address.id; option.textContent = address.label; addressSelect.append(option);
-    }
-    status.textContent = addresses.length ? `${addresses.length} saved address${addresses.length === 1 ? "" : "es"} loaded from Swiggy.` : "No saved Swiggy addresses found.";
-  } catch (error) { showError(status, error, "Could not load Swiggy addresses."); }
-}
-
-document.querySelector<HTMLButtonElement>("#refresh-swiggy-addresses")!.addEventListener("click", refreshSwiggyAddresses);
-document.querySelector<HTMLSelectElement>("#retailer")!.addEventListener("change", (event) => {
-  const swiggy = (event.currentTarget as HTMLSelectElement).value === "swiggy_instamart";
-  document.querySelector<HTMLElement>("#swiggy-connect-panel")!.hidden = !swiggy;
-  document.querySelector<HTMLElement>("#retailer-mode")!.classList.toggle("live", swiggy);
-  document.querySelector<HTMLElement>("#retailer-mode")!.textContent = swiggy
-    ? "Swiggy uses your real account. Nothing in your Swiggy cart or orders changes until you approve that step."
-    : "Zepto catalogue, cart and order remain mock-only.";
-});
-
-function selectionsFromReview(): { retailer_product_id: string; quantity: number }[] {
-  return Array.from(selectedProducts.values());
-}
-
-document.querySelector<HTMLButtonElement>("#preview-cart")!.addEventListener("click", async () => {
-  const message = document.querySelector<HTMLElement>("#cart-preview")!;
-  cartSelections = selectionsFromReview();
-  if (cartSelections.length === 0) { message.hidden = false; message.textContent = "Choose at least one exact product and pack count first."; return; }
+$<HTMLButtonElement>("#preview-cart").addEventListener("click", async () => {
+  const button = $<HTMLButtonElement>("#preview-cart");
+  cartSelections = Array.from(selectedProducts.values()).map(({ retailer_product_id, quantity }) => ({ retailer_product_id, quantity }));
+  if (cartSelections.length === 0) { showError($("#product-results"), new Error("Pick at least one product first."), ""); return; }
+  const message = $("#cart-preview");
+  renderCompare();
+  $<HTMLButtonElement>("#approve-cart").hidden = true;
+  $("#verified-cart").hidden = true; $("#to-order").hidden = true;
+  message.hidden = false; message.textContent = isLive() ? "Reading your Swiggy cart…" : "Preparing the cart…";
+  showStep($("#review-card"));
+  const done = markBusy(button);
   try {
     currentCart = await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart/preview`, jsonBody({ selections: cartSelections }));
     renderCart(message, currentCart);
-    message.hidden = false;
-    const approve = document.querySelector<HTMLButtonElement>("#approve-cart")!;
+    const approve = $<HTMLButtonElement>("#approve-cart");
     approve.textContent = currentCart.live ? "Update my Swiggy cart" : "Approve mock cart update";
-    approve.hidden = false;
-  } catch (error) { message.hidden = false; showError(message, error, "Could not prepare cart review."); }
+    approve.hidden = false; approve.disabled = false;
+  } catch (error) { showError(message, error, "Could not prepare cart review."); }
+  finally { done(); }
 });
 
-document.querySelector<HTMLElement>("#product-results")!.addEventListener("change", () => {
-  (document.querySelector<HTMLElement>("#cart-preview")!).hidden = true;
-  (document.querySelector<HTMLButtonElement>("#approve-cart")!).hidden = true;
-});
-
-document.querySelector<HTMLButtonElement>("#approve-cart")!.addEventListener("click", async () => {
-  const status = document.querySelector<HTMLElement>("#verified-cart")!;
+$<HTMLButtonElement>("#approve-cart").addEventListener("click", async () => {
+  const button = $<HTMLButtonElement>("#approve-cart");
+  const status = $("#verified-cart");
+  const done = markBusy(button);
   try {
     await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart/approve`, jsonBody({ selections: cartSelections, approved: true }));
     currentCart = await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart`);
+    done(); button.disabled = true;
     renderCart(status, currentCart);
-    status.prepend(paragraph(currentCart.live ? "Read back from your Swiggy cart. Check it before you approve the order." : "Mock cart read-back verified."));
+    status.prepend(paragraph(currentCart.live ? "Read back from your Swiggy cart. This is what the order will contain." : "Mock cart read-back verified.", "ok"));
     status.hidden = false;
-    (document.querySelector<HTMLButtonElement>("#approve-cart")!).disabled = true;
-    for (const input of Array.from(document.querySelectorAll<HTMLInputElement>("#product-results input"))) input.disabled = true;
-    await showOrderApproval(currentCart);
-  } catch (error) { status.hidden = false; showError(status, error, "Cart update failed."); }
+    lockStep(3);
+    const next = $<HTMLButtonElement>("#to-order");
+    next.hidden = false; next.classList.add("keep-live");
+    lockStep(4);
+    furthestStep = Math.max(furthestStep, 5);
+    setProgress(4);
+  } catch (error) { done(); status.hidden = false; showError(status, error, "Cart update failed."); }
 });
 
+$<HTMLButtonElement>("#to-order").addEventListener("click", () => { if (currentCart) void showOrderApproval(currentCart); });
+
+// ---- Step 6: order, with a second confirmation before a real order
 async function showOrderApproval(cart: Cart): Promise<void> {
   const live = Boolean(cart.live);
-  const select = document.querySelector<HTMLSelectElement>("#payment-method")!;
-  const note = document.querySelector<HTMLElement>("#payment-note")!;
-  const address = document.querySelector<HTMLTextAreaElement>("#address")!;
-  document.querySelector<HTMLElement>("#payment-label")!.textContent = live ? "Pay with (options Swiggy offers right now)" : "Mock payment method";
-  document.querySelector<HTMLElement>("#order-approval-text")!.textContent = live
+  const select = $<HTMLSelectElement>("#payment-method");
+  const note = $("#payment-note");
+  const address = $<HTMLTextAreaElement>("#address");
+  showStep($("#order-card"));
+  $("#order-approval-panel").classList.toggle("real", live);
+  $("#real-order-banner").hidden = !live;
+  $("#payment-label").textContent = live ? "Pay with (options Swiggy offers right now)" : "Mock payment method";
+  $("#order-approval-text").textContent = live
     ? "I approve this exact Swiggy cart, amount, address and payment method. This places a real order."
     : "I approve this exact mock cart, amount, address and payment method";
-  (document.querySelector<HTMLButtonElement>("#approve-order")!).textContent = live ? "Place order on Swiggy" : "Approve mock order";
+  $("#approve-order").textContent = live ? `Place real order for ${money(cart.payable_amount)}` : "Approve mock order";
+  $("#approve-order").classList.toggle("danger", live);
   if (live && cart.address_label && !address.value.trim()) address.value = cart.address_label;
-  select.replaceChildren();
-  try {
-    const options = await apiRequest<PaymentOption[]>(`/api/v1/sessions/${sessionId}/payment-options`);
-    for (const option of options) {
-      const element = document.createElement("option"); element.value = option.key; element.textContent = option.label; element.title = option.note ?? ""; select.append(element);
-    }
-    note.textContent = live
-      ? (options.length ? "No card or UPI details are entered here. UPI opens Swiggy's own payment page." : "Swiggy offered no payment method for this cart.")
-      : "Checkout is simulated. No payment details are collected and no retailer order is placed.";
-  } catch (error) { showError(note, error, "Could not load payment options."); }
-  (document.querySelector<HTMLElement>("#order-approval-panel")!).hidden = false;
-  setProgress(4);
+  if (select.options.length === 0) {
+    note.textContent = "Loading payment options…";
+    try {
+      const options = await apiRequest<PaymentOption[]>(`/api/v1/sessions/${sessionId}/payment-options`);
+      for (const option of options) { const element = el("option", undefined, option.label); element.value = option.key; element.title = option.note ?? ""; select.append(element); }
+      note.textContent = live
+        ? (options.length ? "No card or UPI details are entered here. UPI opens Swiggy's own payment page." : "Swiggy offered no payment method for this cart.")
+        : "Checkout is simulated. No payment details are collected and no retailer order is placed.";
+    } catch (error) { showError(note, error, "Could not load payment options."); }
+  }
   updateOrderApprovalButton();
-  document.querySelector<HTMLElement>("#order-approval-panel")!.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
-function showResult(target: HTMLElement, title: string, detail: string): void {
-  const box = document.createElement("div"); box.className = "result-box";
-  const heading = document.createElement("h3"); heading.textContent = title;
-  box.append(heading, paragraph(detail));
-  target.replaceChildren(box);
+function approvalRows(): [string, string][] {
+  const address = $<HTMLTextAreaElement>("#address").value.trim();
+  const select = $<HTMLSelectElement>("#payment-method");
+  return currentCart ? [
+    ["Amount", money(currentCart.payable_amount)],
+    ["Items", String(currentCart.items.reduce((sum, item) => sum + item.quantity, 0))],
+    ["Deliver to", address || "Not set"],
+    ["Pay with", select.selectedOptions[0]?.textContent ?? "Not chosen"],
+  ] : [];
+}
+
+function fillSummary(target: HTMLElement): void {
+  target.replaceChildren();
+  for (const [label, value] of approvalRows()) target.append(el("dt", undefined, label), el("dd", undefined, value));
 }
 
 function updateOrderApprovalButton(): void {
-  const approved = (document.querySelector<HTMLInputElement>("#order-approval")!).checked;
-  const address = (document.querySelector<HTMLTextAreaElement>("#address")!).value.trim();
-  const select = document.querySelector<HTMLSelectElement>("#payment-method")!;
-  const payment = select.value;
-  const summary = document.querySelector<HTMLElement>("#approval-summary")!;
-  summary.replaceChildren();
-  if (currentCart) {
-    const rows: [string, string][] = [
-      ["Amount", money(currentCart.payable_amount)],
-      ["Items", String(currentCart.items.reduce((sum, item) => sum + item.quantity, 0))],
-      ["Deliver to", address || "Not set"],
-      ["Pay with", select.selectedOptions[0]?.textContent ?? "Not chosen"],
-    ];
-    for (const [label, value] of rows) {
-      const term = document.createElement("dt"); term.textContent = label;
-      const detail = document.createElement("dd"); detail.textContent = value;
-      summary.append(term, detail);
-    }
-  }
-  (document.querySelector<HTMLButtonElement>("#approve-order")!).disabled = !currentCart || !approved || !payment || address.length < 8;
+  const approved = $<HTMLInputElement>("#order-approval").checked;
+  const address = $<HTMLTextAreaElement>("#address").value.trim();
+  fillSummary($("#approval-summary"));
+  if (lockedSteps.has(5)) return;
+  $<HTMLButtonElement>("#approve-order").disabled = !currentCart || !approved || !$<HTMLSelectElement>("#payment-method").value || address.length < 8;
 }
 
-document.querySelector<HTMLInputElement>("#order-approval")!.addEventListener("change", updateOrderApprovalButton);
-document.querySelector<HTMLTextAreaElement>("#address")!.addEventListener("input", updateOrderApprovalButton);
-document.querySelector<HTMLSelectElement>("#payment-method")!.addEventListener("change", updateOrderApprovalButton);
-document.querySelector<HTMLButtonElement>("#approve-order")!.addEventListener("click", async () => {
+$<HTMLInputElement>("#order-approval").addEventListener("change", updateOrderApprovalButton);
+$<HTMLTextAreaElement>("#address").addEventListener("input", updateOrderApprovalButton);
+$<HTMLSelectElement>("#payment-method").addEventListener("change", updateOrderApprovalButton);
+
+const confirmDialog = $<HTMLDialogElement>("#confirm-order");
+$<HTMLButtonElement>("#confirm-cancel").addEventListener("click", () => confirmDialog.close("cancel"));
+$<HTMLButtonElement>("#confirm-place").addEventListener("click", () => { confirmDialog.close("place"); void placeOrder(); });
+
+$<HTMLButtonElement>("#approve-order").addEventListener("click", () => {
   if (!currentCart) return;
-  const button = document.querySelector<HTMLButtonElement>("#approve-order")!;
-  const status = document.querySelector<HTMLElement>("#order-status")!;
-  const select = document.querySelector<HTMLSelectElement>("#payment-method")!;
+  if (!currentCart.live) { void placeOrder(); return; }
+  // A real order asks twice: the tick box, then this dialog that repeats what you approve.
+  fillSummary($("#confirm-summary"));
+  $("#confirm-place").textContent = `Yes, pay ${money(currentCart.payable_amount)} and place it`;
+  confirmDialog.showModal();
+  $<HTMLButtonElement>("#confirm-cancel").focus();
+});
+
+async function placeOrder(): Promise<void> {
+  if (!currentCart) return;
+  const button = $<HTMLButtonElement>("#approve-order");
+  const status = $("#order-status");
+  const select = $<HTMLSelectElement>("#payment-method");
   const live = Boolean(currentCart.live);
   button.disabled = true; // one press, one checkout; the server never resends it either
+  button.setAttribute("aria-busy", "true");
   status.textContent = live ? "Placing your order on Swiggy…" : "Placing the mock order…";
   try {
     const order = await apiRequest<Order>(`/api/v1/sessions/${sessionId}/order/approve`, jsonBody({
       cart_version: currentCart.cart_version, payable_amount: currentCart.payable_amount,
-      delivery_address: (document.querySelector<HTMLTextAreaElement>("#address")!).value.trim(),
+      delivery_address: $<HTMLTextAreaElement>("#address").value.trim(),
       payment_method: select.value,
       approved: true,
     }));
+    button.removeAttribute("aria-busy");
+    lockStep(5);
     const method = select.selectedOptions[0]?.textContent ?? select.value;
     if (order.status === "PENDING_PAYMENT" && order.payment) { showPendingPayment(order); return; }
     if (live) showResult(status, `Swiggy order ${order.order_id} placed`, `Status ${order.status}. Payment: ${method}.${order.message ? ` ${order.message}` : ""} Track it in the Swiggy app.`);
     else showResult(status, `Mock order ${order.order_id} placed`, `Status ${order.status}. Payment: ${method}. Delivery status: ${order.delivery_status}. No real order was placed.`);
-    setProgress(5);
   } catch (error) {
+    button.removeAttribute("aria-busy");
     showError(status, error, "Order approval failed.");
     button.disabled = false;
   }
-});
+}
+
+function showResult(target: HTMLElement, title: string, detail: string): void {
+  const box = el("div", "result-box");
+  box.append(el("h3", undefined, title), paragraph(detail));
+  target.replaceChildren(box);
+}
 
 function safePaymentLink(url: string | null): string | null {
   if (!url) return null;
@@ -531,17 +855,17 @@ function safePaymentLink(url: string | null): string | null {
 }
 
 function showPendingPayment(order: Order): void {
-  const status = document.querySelector<HTMLElement>("#order-status")!;
+  const status = $("#order-status");
   const payment = order.payment!;
   status.replaceChildren(paragraph(`Swiggy order ${order.order_id} is waiting for payment. Pay on Swiggy's page, then this panel checks the status.`));
   const link = safePaymentLink(payment.bridge_url) ?? safePaymentLink(payment.upi_intent_url);
   if (link) {
-    const anchor = document.createElement("a"); anchor.className = "connect-link"; anchor.href = link; anchor.target = "_blank"; anchor.rel = "noreferrer";
-    anchor.textContent = payment.is_qr ? "Open Swiggy's payment page (QR code)" : "Open the UPI payment";
+    const anchor = el("a", "connect-link", payment.is_qr ? "Open Swiggy's payment page (QR code)" : "Open the UPI payment");
+    anchor.href = link; anchor.target = "_blank"; anchor.rel = "noreferrer";
     status.append(anchor);
   }
   const progress = paragraph("Waiting for payment…"); progress.setAttribute("role", "status"); status.append(progress);
-  const check = document.createElement("button"); check.type = "button"; check.className = "secondary wide"; check.textContent = "Check payment now"; status.append(check);
+  const check = el("button", "secondary wide keep-live", "Check payment now"); check.type = "button"; status.append(check);
   const started = Date.now();
   let timer = 0;
   const poll = async (): Promise<void> => {
@@ -549,18 +873,20 @@ function showPendingPayment(order: Order): void {
     try {
       const result = await apiRequest<PaymentStatus>(`/api/v1/sessions/${sessionId}/payment/status`, { method: "POST" });
       if (result.terminal) {
-        if (result.status === "ORDER_CONFIRMED") { showResult(status, `Paid. Swiggy order ${result.order_id} is confirmed`, "Track it in the Swiggy app."); setProgress(5); }
+        if (result.status === "ORDER_CONFIRMED") showResult(status, `Paid. Swiggy order ${result.order_id} is confirmed`, "Track it in the Swiggy app.");
         else progress.textContent = `Payment did not go through (${result.status}). ${result.message ?? ""} Check the Swiggy app before trying again.`;
         check.hidden = true; return;
       }
       progress.textContent = result.message ?? "Still waiting for payment…";
     } catch (error) { showError(progress, error, "Could not check the payment."); }
-    if (Date.now() - started < payment.max_poll_seconds * 1000) {
-      timer = window.setTimeout(poll, Math.max(3, payment.poll_interval_seconds) * 1000);
-    } else {
-      progress.textContent = "Stopped checking automatically. Press Check payment now, or look in the Swiggy app.";
-    }
+    if (Date.now() - started < payment.max_poll_seconds * 1000) timer = window.setTimeout(poll, Math.max(3, payment.poll_interval_seconds) * 1000);
+    else progress.textContent = "Stopped checking automatically. Press Check payment now, or look in the Swiggy app.";
   };
   check.addEventListener("click", () => { void poll(); });
   timer = window.setTimeout(poll, Math.max(3, payment.poll_interval_seconds) * 1000);
 }
+
+// In a wide tab the layout uses the room; in the side panel it stays one column.
+const fitWidth = (): void => { document.body.classList.toggle("wide", window.innerWidth > 720); };
+fitWidth();
+window.addEventListener("resize", fitWidth);
