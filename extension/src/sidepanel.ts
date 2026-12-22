@@ -237,8 +237,12 @@ async function refreshConnection(): Promise<boolean> {
     const connection = await apiRequest<{ connected: boolean }>("/api/v1/retailers/swiggy/status");
     badge.textContent = connection.connected ? "Swiggy connected" : "Swiggy not connected";
     badge.className = `conn-badge ${connection.connected ? "on" : "off"}`;
-    text.textContent = connection.connected ? "Swiggy account connected" : "Swiggy isn't connected yet";
+    text.textContent = connection.connected ? "Connected to Swiggy Instamart" : "Swiggy isn't connected yet";
     $("#swiggy-connection").className = `conn-card ${connection.connected ? "on" : "off"}`;
+    const dot = $("#swiggy-connection").querySelector(".conn-dot")!;
+    dot.replaceChildren(...(connection.connected ? [iconSvg("check", 14)] : []));
+    $("#shop-connected").hidden = !connection.connected;
+    $("#swiggy-conn-sub").hidden = !connection.connected;
     link.hidden = connection.connected;
     $("#swiggy-connect-hint").hidden = connection.connected;
     $("#address-block").hidden = !connection.connected;
@@ -264,6 +268,9 @@ async function refreshSwiggyAddresses(): Promise<void> {
       const option = el("option", undefined, address.label); option.value = address.id; option.title = address.label; addressSelect.append(option);
     }
     showFullAddress();
+    const sub = $("#swiggy-conn-sub");
+    sub.textContent = `Searching and ordering use your own Swiggy account · ${addresses.length} saved address${addresses.length === 1 ? "" : "es"}`;
+    sub.hidden = false;
     status.textContent = addresses.length ? "" : "No saved Swiggy addresses found. Add one in the Swiggy app, then check again.";
   } catch (error) { showError(status, error, "Could not load Swiggy addresses."); }
   finally { done(); }

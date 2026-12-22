@@ -546,8 +546,11 @@ button.seg:hover:not(:disabled) { filter: none; color: var(--text); }
 .conn-card { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); margin-bottom: 12px; }
 .conn-line { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
 .conn-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
-.conn-card.on .conn-dot { background: var(--good); }
-.conn-card.on .conn-line { color: var(--good); }
+.conn-card.on { background: var(--good-soft); border-color: var(--good); }
+.conn-card.on .conn-dot { display: grid; place-items: center; width: 22px; height: 22px; background: var(--good); color: #fff; }
+.conn-card.on .conn-line { color: var(--good); font-size: 15px; }
+.conn-sub { color: var(--good) !important; }
+.tile-status { margin-left: auto; flex: none; padding: 3px 9px; border-radius: 999px; background: var(--good-soft); color: var(--good); font-size: 12px; font-weight: 700; }
 .conn-card .meta { margin: 0; }
 .conn-card .link-button { font-size: 13px; }
 .button-link { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 16px; border-radius: var(--radius-control); background: var(--primary); color: var(--primary-text); font-weight: 600; text-decoration: none; }

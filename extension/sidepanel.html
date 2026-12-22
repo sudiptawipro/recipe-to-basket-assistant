@@ -123,7 +123,8 @@
             <legend>Shop</legend>
             <label class="shop-tile"><input type="radio" name="shop" value="swiggy_instamart" checked />
               <span class="shop-mark" data-icon="store" aria-hidden="true"></span>
-              <span class="shop-text"><strong>Swiggy Instamart</strong><span>Your real account</span></span></label>
+              <span class="shop-text"><strong>Swiggy Instamart</strong><span>Your real account</span></span>
+              <span id="shop-connected" class="tile-status" hidden>Connected</span></label>
             <label class="shop-tile"><input type="radio" name="shop" value="zepto" />
               <span class="shop-mark" data-icon="store" aria-hidden="true"></span>
               <span class="shop-text"><strong>Zepto</strong><span>Practice run, nothing is ordered</span></span></label>
@@ -132,6 +133,7 @@
           <div id="swiggy-connect-panel">
             <div id="swiggy-connection" class="conn-card off">
               <div class="conn-line"><span class="conn-dot" aria-hidden="true"></span><span id="swiggy-conn-text">Checking your Swiggy account…</span></div>
+              <p id="swiggy-conn-sub" class="meta conn-sub" hidden></p>
               <a id="swiggy-connect" class="button-link" href="http://127.0.0.1:8000/api/v1/retailers/swiggy/connect" target="_blank" rel="noreferrer">Connect Swiggy</a>
               <p id="swiggy-connect-hint" class="meta">Opens Swiggy's own sign-in in a new tab. Come back here when you're done. <button id="refresh-swiggy-addresses" class="link-button" type="button">Check again</button></p>
             </div>
