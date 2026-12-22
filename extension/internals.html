@@ -15,37 +15,55 @@
       <div class="controls">
         <label for="session-pick" class="visually-hidden">Session</label>
         <select id="session-pick"><option value="">Follow the newest session</option></select>
+        <div class="seg-group" role="group" aria-label="View">
+          <button id="view-flow" type="button" class="seg on" aria-pressed="true">Flow</button>
+          <button id="view-log" type="button" class="seg" aria-pressed="false">Full log</button>
+        </div>
         <button id="replay" type="button" class="secondary">Replay</button>
+        <button id="pause" type="button" class="secondary" hidden>Pause</button>
+        <button id="step" type="button" class="secondary" hidden>Next event</button>
+        <select id="speed" aria-label="Replay speed" hidden><option value="1">1x</option><option value="2" selected>2x</option><option value="4">4x</option></select>
         <button id="live" type="button" class="secondary" hidden>Back to live</button>
         <span id="connection" class="pill" role="status">Connecting</span>
       </div>
     </header>
 
+    <div class="legend" aria-label="Who does what">
+      <span class="who who-user">You</span>
+      <span class="who who-api">App backend: the route for your step</span>
+      <span class="who who-harness">Harness: checks every tool call</span>
+      <span class="who who-model">AI model: suggests, never acts</span>
+      <span class="who who-retailer">Swiggy: real shop calls</span>
+    </div>
+
     <main class="layout">
       <aside class="side">
         <section class="panel">
-          <h2>Workflow state</h2>
-          <p id="state-now" class="state-now">None yet</p>
-          <ol id="state-path" class="state-path"></ol>
+          <h2>Your journey</h2>
+          <p class="hint">Each tab in the side panel, with the workflow states behind it: done, now, and still to come.</p>
+          <ol id="journey" class="journey"></ol>
         </section>
         <section class="panel">
-          <h2>Tools in this state</h2>
-          <p class="hint">Lit: the harness allows it now. Marked writes: changes your cart or order.</p>
+          <h2>What the harness allows now</h2>
+          <p class="hint">Lit tools may run in the current state. "Changes Swiggy" marks the two that write.</p>
           <ul id="tools" class="tools"></ul>
         </section>
         <section class="panel">
-          <h2>Approvals</h2>
+          <h2>Your approvals</h2>
           <ul id="approvals" class="approvals"><li class="empty">None yet</li></ul>
         </section>
       </aside>
 
-      <section class="timeline-wrap" aria-label="Timeline">
-        <div class="lanes" aria-hidden="true">
-          <span>You</span><span>API</span><span>Harness</span><span>Model</span><span>Shop</span>
+      <section class="timeline-wrap" aria-label="What happened">
+        <div class="timeline-tools">
+          <span id="run-count" class="muted"></span>
+          <button id="expand-all" type="button" class="link">Open all steps</button>
+          <button id="collapse-all" type="button" class="link">Close all but the latest</button>
         </div>
         <div id="timeline" class="timeline">
           <p class="empty big">Use the side panel. Each step you take shows up here as it happens.</p>
         </div>
+        <div id="log" class="log" hidden></div>
       </section>
 
       <aside id="detail" class="detail" hidden>
@@ -58,6 +76,7 @@
         <p class="hint">Addresses, phone numbers, tokens and payment references are masked before they leave the backend.</p>
       </aside>
     </main>
+    <script src="dist/icons.js"></script>
     <script src="dist/internals.js"></script>
   </body>
 </html>
