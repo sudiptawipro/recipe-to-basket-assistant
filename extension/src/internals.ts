@@ -1,5 +1,9 @@
 // Under the hood: a live view of what the backend does for each step in the side panel.
 // It reads the masked event stream; it can't change anything.
+//
+// The flow view groups each button press (a run) into beats. A beat is one thing that
+// happened, drawn left to right as who asked, what the harness checked, which tool ran, and
+// what the shop was asked: "the agent asks, the harness checks, the tool runs".
 (() => {
   type Lane = "user" | "api" | "harness" | "model" | "retailer";
   type AgentEvent = {
@@ -11,11 +15,49 @@
   type ToolRow = { name: string; allowed_now: boolean; allowed_states: string[]; writes: boolean };
 
   const api = "http://127.0.0.1:8000";
-  const STATES = [
-    "REQUEST_RECEIVED", "RECIPE_READY", "INGREDIENTS_AWAITING_CONFIRMATION", "INGREDIENTS_CONFIRMED",
-    "PANTRY_CHECKED", "RETAILER_SELECTED", "PRODUCTS_AWAITING_CONFIRMATION", "PRODUCTS_CONFIRMED",
-    "CART_UPDATED", "CART_VERIFIED", "AWAITING_ORDER_APPROVAL", "ORDER_SUBMITTED", "ORDER_CONFIRMED",
+
+  // Friendly names, with the code name kept beside them for people who read the code.
+  const STATE_NAMES: Record<string, string> = {
+    REQUEST_RECEIVED: "Request received",
+    RECIPE_READY: "Recipe ready",
+    INGREDIENTS_AWAITING_CONFIRMATION: "Waiting for you to check the ingredients",
+    INGREDIENTS_CONFIRMED: "Ingredients confirmed",
+    PANTRY_CHECKED: "Pantry checked",
+    RETAILER_SELECTED: "Shop chosen",
+    PRODUCTS_AWAITING_CONFIRMATION: "Waiting for you to pick products",
+    PRODUCTS_CONFIRMED: "Products approved",
+    CART_UPDATED: "Swiggy cart updated",
+    CART_VERIFIED: "Cart read back and checked",
+    AWAITING_ORDER_APPROVAL: "Waiting for you to approve the order",
+    ORDER_SUBMITTED: "Order sent to Swiggy",
+    ORDER_CONFIRMED: "Order confirmed",
+    FAILED: "Stopped by an error",
+    CANCELLED: "Cancelled",
+  };
+  const JOURNEY: [string, string[]][] = [
+    ["Dish", ["REQUEST_RECEIVED", "RECIPE_READY"]],
+    ["Recipe", ["INGREDIENTS_AWAITING_CONFIRMATION", "INGREDIENTS_CONFIRMED"]],
+    ["Pantry", ["PANTRY_CHECKED"]],
+    ["Products", ["RETAILER_SELECTED", "PRODUCTS_AWAITING_CONFIRMATION"]],
+    ["Review", ["PRODUCTS_CONFIRMED", "CART_UPDATED", "CART_VERIFIED"]],
+    ["Order", ["AWAITING_ORDER_APPROVAL", "ORDER_SUBMITTED", "ORDER_CONFIRMED"]],
   ];
+  const ORDER = JOURNEY.flatMap(([, states]) => states);
+  const GATES: Record<string, string> = { INGREDIENTS_CONFIRMED: "ingredients_confirmed", PRODUCTS_CONFIRMED: "cart_update_approved", ORDER_SUBMITTED: "order_approved" };
+  const TOOL_NAMES: Record<string, [string, string | null]> = {
+    calculate_missing_ingredients: ["Work out what to buy", null],
+    scale_recipe: ["Scale the recipe", null],
+    normalise_ingredients: ["Tidy ingredient names", null],
+    retailer_search_products: ["Search Swiggy products", "search_products"],
+    retailer_prepare_cart: ["Preview the cart", "get_cart"],
+    retailer_add_to_cart: ["Update your Swiggy cart", "update_cart, then get_cart"],
+    retailer_get_cart: ["Read your Swiggy cart", "get_cart"],
+    retailer_get_payment_options: ["Get payment options", "get_payment_options"],
+    retailer_checkout: ["Place the order", "get_orders, then checkout"],
+    retailer_get_order_status: ["Look up the order", "get_orders"],
+    retailer_check_payment: ["Check the payment", "check_payment_status"],
+    finish: ["Hand back the picks", null],
+  };
   const APPROVAL_NAMES: Record<string, string> = {
     ingredients_confirmed: "the ingredients",
     cart_update_approved: "the cart update",
@@ -24,6 +66,7 @@
 
   const $ = <T extends HTMLElement>(selector: string): T => document.querySelector<T>(selector)!;
   const timeline = $<HTMLElement>("#timeline");
+  const logView = $<HTMLElement>("#log");
   const picker = $<HTMLSelectElement>("#session-pick");
   const connection = $<HTMLElement>("#connection");
   const layout = $<HTMLElement>(".layout");
@@ -32,13 +75,22 @@
   let follow = !pinned;
   let shown = pinned;
   let replaying = false;
+  let paused = false;
   let replayTimer = 0;
+  let replayQueue: AgentEvent[] = [];
+  let currentState = "";
+  const reached = new Map<string, number>(); // state -> when it was reached
+  const approvals = new Map<string, AgentEvent>();
   const bySession = new Map<string, AgentEvent[]>();
   const pendingByRun = new Map<string, AgentEvent[]>(); // events sent before their session existed
   const runSession = new Map<string, string>();
   const seen = new Set<string>();
+  const drawnRuns = new Map<string, AgentEvent[]>(); // events shown so far, per run
+  const openRuns = new Set<string>();
+  let latestRun = "";
   let sessions: SessionRow[] = [];
-  let selectedChip: HTMLElement | null = null;
+  let selected: HTMLElement | null = null;
+  let view: "flow" | "log" = "flow";
 
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
@@ -54,97 +106,50 @@
   }
 
   const str = (value: unknown): string => (value === null || value === undefined ? "" : String(value));
-  const ms = (value: number | null): string => (value === null ? "" : value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`);
+  const ms = (value: number | null | undefined): string => (value === null || value === undefined ? "" : value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`);
+  const clock = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const stamp = (ts: number): string => `${new Date(ts).toLocaleDateString([], { day: "numeric", month: "short" })}, ${clock(ts)}`;
+  const stateName = (state: string): string => STATE_NAMES[state] ?? state;
+  const toolName = (name: string): string => TOOL_NAMES[name]?.[0] ?? name.replaceAll("_", " ");
 
-  // ---- text for each kind of event -------------------------------------------------------
+  // ---- the journey rail, from the states reached --------------------------------------------
 
-  function describe(event: AgentEvent): { title: string; note: string; thought?: string } {
-    const d = event.detail;
-    switch (event.kind) {
-      case "run_start": return { title: event.name, note: "You pressed this in the side panel" };
-      case "run_end": return {
-        title: event.status === "succeeded" ? "Done" : `Ended: ${str(event.status)}`,
-        note: `${ms(event.duration_ms)} · ${str(d.tool_calls)} tool calls · ${str(d.model_calls)} model calls`,
-      };
-      case "tool_start": return { title: event.name, note: `Call ${str(d.call)} of ${str(d.budget)} allowed` };
-      case "tool_end": return { title: event.name, note: `${str(event.status)} · ${ms(event.duration_ms)}` };
-      case "tool_refused": return { title: `Refused: ${event.name}`, note: str(d.rule) };
-      case "model_call": return {
-        title: `Model: ${event.name}`,
-        note: `${str(d.schema)} · ${str(event.status)} · ${ms(event.duration_ms)}${d.input_units ? ` · ${str(d.input_units)} in, ${str(d.output_units)} out` : ""}`,
-      };
-      case "agent_step": return {
-        title: event.name === "finish" ? "Model says it's done" : `Model asks for ${event.name}`,
-        note: `Step ${str(d.step)}`,
-        thought: str(d.thought),
-      };
-      case "state_change": return { title: str(d.to), note: d.from ? `from ${str(d.from)}` : "new session" };
-      case "approval": return { title: `You approved ${APPROVAL_NAMES[event.name] ?? event.name}`, note: d.version ? `version ${str(d.version)}` : "" };
-      case "fallback": return { title: "Fixed pipeline takes over", note: str(d.reason) };
-      default: return { title: event.name, note: event.kind };
+  function renderJourney(): void {
+    const list = $<HTMLElement>("#journey");
+    list.replaceChildren();
+    const at = ORDER.indexOf(currentState);
+    for (const [tab, states] of JOURNEY) {
+      const indices = states.map((s) => ORDER.indexOf(s));
+      const status = at < 0 ? "todo" : Math.max(...indices) < at ? "done" : indices.includes(at) ? "now" : "todo";
+      const item = el("li", `stage ${status}`);
+      const head = el("div", "stage-head");
+      const mark = el("span", "mark");
+      if (status === "done") mark.append(iconSvg("check", 14));
+      head.append(mark, el("b", undefined, tab), el("small", undefined, status === "done" ? "done" : status === "now" ? "you are here" : "to come"));
+      item.append(head);
+      const sub = el("ol", "substates");
+      for (const state of states) {
+        const index = ORDER.indexOf(state);
+        const subStatus = at < 0 ? "todo" : index < at ? "done" : index === at ? "now" : "todo";
+        const row = el("li", subStatus);
+        row.append(el("span", "dot"), el("span", "sname", stateName(state)));
+        const when = reached.get(state);
+        row.append(el("small", "when", when ? clock(when) : subStatus === "todo" ? "pending" : ""));
+        row.title = state;
+        sub.append(row);
+        const gate = GATES[state];
+        if (gate) {
+          const gateRow = el("li", `gate ${approvals.has(gate) ? "done" : "todo"}`);
+          gateRow.append(el("span", "dot"), el("span", "sname", approvals.has(gate) ? `You approved ${APPROVAL_NAMES[gate]}` : `Needs your approval: ${APPROVAL_NAMES[gate]}`));
+          const ev = approvals.get(gate);
+          gateRow.append(el("small", "when", ev ? clock(ev.ts_ms) : "pending"));
+          sub.insertBefore(gateRow, row);
+        }
+      }
+      item.append(sub);
+      list.append(item);
     }
-  }
-
-  // ---- drawing -----------------------------------------------------------------------------
-
-  function runBlock(event: AgentEvent): HTMLElement {
-    let block = timeline.querySelector<HTMLElement>(`[data-run="${event.run_id}"]`);
-    if (block) return block;
-    timeline.querySelector(".empty")?.remove();
-    block = el("section", "run");
-    block.dataset.run = event.run_id;
-    block.dataset.start = String(event.ts_ms);
-    const head = el("div", "run-head");
-    head.append(el("h3", "", event.kind === "run_start" ? event.name : "Step"), el("span", "badge", "running"), el("span", "meta"));
-    block.append(head);
-    timeline.append(block);
-    return block;
-  }
-
-  function draw(event: AgentEvent): void {
-    const block = runBlock(event);
-    const head = block.querySelector(".run-head")!;
-    if (event.kind === "run_start") head.querySelector("h3")!.textContent = event.name;
-    if (event.kind === "run_end") {
-      const badge = head.querySelector(".badge")!;
-      badge.textContent = str(event.status);
-      badge.className = `badge ${str(event.status)}`;
-      head.querySelector(".meta")!.textContent = describe(event).note;
-    }
-    if (event.kind === "model_call" || event.kind === "agent_step") {
-      if (!head.querySelector(".badge.agent")) head.insertBefore(el("span", "badge agent", "agent loop"), head.querySelector(".meta"));
-    }
-    const row = el("div", "row");
-    const offset = (event.ts_ms - Number(block.dataset.start)) / 1000;
-    row.append(el("span", "t", `+${offset.toFixed(2)}s`));
-    const chip = el("button", `chip lane-${event.lane} k-${event.kind}`);
-    chip.type = "button";
-    const text = describe(event);
-    chip.append(el("b", "", text.title));
-    if (text.thought) chip.append(el("small", "thought", `"${text.thought}"`));
-    if (text.note) chip.append(el("small", "", text.note));
-    chip.addEventListener("click", () => showDetail(event, chip));
-    row.append(chip);
-    block.append(row);
-    timeline.scrollTop = timeline.scrollHeight;
-    sideEffects(event);
-  }
-
-  function sideEffects(event: AgentEvent): void {
-    if (event.kind === "state_change" && event.state) { setState(event.state); void refreshTools(); }
-    if (event.kind === "approval") addApproval(event);
-  }
-
-  function setState(state: string): void {
-    $<HTMLElement>("#state-now").textContent = state;
-    const path = $<HTMLElement>("#state-path");
-    path.replaceChildren();
-    const at = STATES.indexOf(state);
-    for (const [index, name] of STATES.entries()) {
-      const item = el("li", index < at ? "passed" : index === at ? "now" : "", name);
-      path.append(item);
-    }
-    if (at < 0) path.append(el("li", "now", state));
+    if (currentState === "FAILED" || currentState === "CANCELLED") list.append(el("li", "stage failed", stateName(currentState)));
   }
 
   async function refreshTools(): Promise<void> {
@@ -154,34 +159,223 @@
       const tools = await getJson<ToolRow[]>(`/api/v1/internals/tools?session_id=${encodeURIComponent(shown)}`);
       list.replaceChildren();
       for (const tool of tools.sort((a, b) => Number(b.allowed_now) - Number(a.allowed_now) || a.name.localeCompare(b.name))) {
-        const item = el("li", tool.allowed_now ? "on" : "", tool.name);
-        item.title = `Allowed in: ${tool.allowed_states.join(", ")}`;
-        if (tool.writes) item.append(el("span", "tag", "writes"));
+        const item = el("li", tool.allowed_now ? "on" : "");
+        const text = el("span", "tname"); text.append(el("b", undefined, toolName(tool.name)), el("code", undefined, tool.name));
+        item.append(text);
+        item.title = `Allowed in: ${tool.allowed_states.map(stateName).join(", ")}`;
+        if (tool.writes) item.append(el("span", "tag", "Changes Swiggy"));
         list.append(item);
       }
     } catch { /* the backend may be restarting; the next state change tries again */ }
   }
 
-  function addApproval(event: AgentEvent): void {
+  function renderApprovals(): void {
     const list = $<HTMLElement>("#approvals");
-    list.querySelector(".empty")?.remove();
-    const item = el("li");
-    item.append(el("b", "", `You approved ${APPROVAL_NAMES[event.name] ?? event.name}`));
-    item.append(el("small", "", `${new Date(event.ts_ms).toLocaleTimeString()}${event.detail.version ? ` · ${str(event.detail.version)}` : ""}`));
-    list.append(item);
+    list.replaceChildren();
+    if (approvals.size === 0) { list.append(el("li", "empty", "None yet")); return; }
+    for (const event of approvals.values()) {
+      const item = el("li");
+      item.append(el("b", "", `You approved ${APPROVAL_NAMES[event.name] ?? event.name}`));
+      item.append(el("small", "", `${stamp(event.ts_ms)}${event.detail.version ? ` · version ${str(event.detail.version)}` : ""}`));
+      list.append(item);
+    }
   }
 
-  function showDetail(event: AgentEvent, chip: HTMLElement): void {
-    selectedChip?.classList.remove("selected");
-    selectedChip = chip;
-    chip.classList.add("selected");
-    $<HTMLElement>("#detail-title").textContent = describe(event).title;
+  // ---- runs, beats and nodes -------------------------------------------------------------------
+
+  type Node = { lane: Lane | "local"; title: string; note?: string; code?: string; status?: "ok" | "bad" | "wait" | "info"; event?: AgentEvent };
+  type Beat = { kind: "chain" | "ribbon"; ts: number; nodes: Node[]; tone?: string };
+
+  function harnessNode(start: AgentEvent | undefined, refused: AgentEvent | undefined): Node {
+    if (refused) return { lane: "harness", title: "Refused", note: str(refused.detail.rule), status: "bad", event: refused };
+    const state = start?.state ? stateName(start.state) : "";
+    return { lane: "harness", title: "Checks pass", note: `allowed in "${state}" · call ${str(start?.detail.call)} of ${str(start?.detail.budget)} · arguments fit · timeout set`, status: "ok", event: start };
+  }
+
+  function toolNodes(name: string, start: AgentEvent | undefined, end: AgentEvent | undefined): Node[] {
+    const nodes: Node[] = [];
+    const [label, mcp] = TOOL_NAMES[name] ?? [toolName(name), null];
+    nodes.push({ lane: name.startsWith("retailer_") ? "retailer" : "local", title: label, code: name, status: end ? (end.status === "succeeded" ? "ok" : "bad") : "wait", note: end ? `${str(end.status)} · ${ms(end.duration_ms)}` : "running…", event: end ?? start });
+    if (mcp) nodes[0].note = `${nodes[0].note} · Swiggy MCP: ${mcp}`;
+    return nodes;
+  }
+
+  // Groups a run's events into beats. Pure: the same events always draw the same flow.
+  function beats(events: AgentEvent[]): Beat[] {
+    const out: Beat[] = [];
+    const sorted = [...events].sort((a, b) => a.seq - b.seq);
+    let i = 0;
+    while (i < sorted.length) {
+      const e = sorted[i];
+      if (e.kind === "run_start" || e.kind === "run_end") { i++; continue; }
+      if (e.kind === "state_change") {
+        out.push({ kind: "ribbon", ts: e.ts_ms, tone: "state", nodes: [{ lane: "api", title: `State: ${stateName(str(e.detail.to) || str(e.state))}`, note: e.detail.from ? `from ${stateName(str(e.detail.from))}` : "new session", code: str(e.detail.to) || str(e.state), event: e }] });
+        i++; continue;
+      }
+      if (e.kind === "approval") {
+        out.push({ kind: "ribbon", ts: e.ts_ms, tone: "approval", nodes: [{ lane: "user", title: `You approved ${APPROVAL_NAMES[e.name] ?? e.name}`, note: e.detail.version ? `bound to version ${str(e.detail.version)}` : "", status: "ok", event: e }] });
+        i++; continue;
+      }
+      if (e.kind === "fallback") {
+        out.push({ kind: "ribbon", ts: e.ts_ms, tone: "fallback", nodes: [{ lane: "api", title: "Fixed code takes over", note: str(e.detail.reason), event: e }] });
+        i++; continue;
+      }
+      if (e.kind === "model_call" && !/^agent step/.test(e.name)) {
+        out.push({ kind: "chain", ts: e.ts_ms, nodes: [
+          { lane: "api", title: "Route asks the model" },
+          { lane: "model", title: `AI model: ${e.name}`, note: `${str(e.detail.schema)} · ${str(e.status)} · ${ms(e.duration_ms)}`, status: e.status === "failed" ? "bad" : "ok", event: e },
+        ] });
+        i++; continue;
+      }
+      if ((e.kind === "model_call" && /^agent step/.test(e.name)) || e.kind === "agent_step") {
+        // One agent step: the model's request, the harness check, the tool, its result.
+        const step = e.kind === "agent_step" ? str(e.detail.step) : e.name.replace("agent step ", "");
+        let model: AgentEvent | undefined; let ask: AgentEvent | undefined;
+        while (i < sorted.length && ((sorted[i].kind === "model_call" && sorted[i].name === `agent step ${step}`) || (sorted[i].kind === "agent_step" && str(sorted[i].detail.step) === step))) {
+          if (sorted[i].kind === "model_call") model = sorted[i]; else ask = sorted[i];
+          i++;
+        }
+        const nodes: Node[] = [{ lane: "model", title: `AI model, step ${step}`, note: ask ? `"${str(ask.detail.thought)}"` : model ? `${str(model.status)} · ${ms(model.duration_ms)}` : "", status: model?.status === "failed" || model?.status === "invalid" ? "bad" : "info", event: ask ?? model }];
+        if (ask) {
+          nodes.push({ lane: "model", title: ask.name === "finish" ? "Says it's done" : `Asks for ${toolName(ask.name)}`, code: ask.name, event: ask });
+          let start: AgentEvent | undefined; let end: AgentEvent | undefined; let refused: AgentEvent | undefined;
+          while (i < sorted.length && sorted[i].name === ask.name && ["tool_start", "tool_end", "tool_refused"].includes(sorted[i].kind)) {
+            if (sorted[i].kind === "tool_start") start = sorted[i];
+            else if (sorted[i].kind === "tool_end") end = sorted[i];
+            else refused = sorted[i];
+            i++;
+          }
+          if (ask.name === "finish") nodes.push(refused ? harnessNode(undefined, refused) : { lane: "harness", title: "Picks checked", note: "every pick must be a product the search returned", status: "ok" });
+          else {
+            nodes.push(harnessNode(start, refused));
+            if (!refused) nodes.push(...toolNodes(ask.name, start, end));
+          }
+        }
+        out.push({ kind: "chain", ts: e.ts_ms, tone: "agent", nodes });
+        continue;
+      }
+      if (e.kind === "tool_start" || e.kind === "tool_end" || e.kind === "tool_refused") {
+        let start: AgentEvent | undefined; let end: AgentEvent | undefined; let refused: AgentEvent | undefined;
+        const name = e.name;
+        while (i < sorted.length && sorted[i].name === name && ["tool_start", "tool_end", "tool_refused"].includes(sorted[i].kind)) {
+          if (sorted[i].kind === "tool_start") { if (start && (end || refused)) break; start = sorted[i]; }
+          else if (sorted[i].kind === "tool_end") end = sorted[i];
+          else refused = sorted[i];
+          i++;
+        }
+        const nodes: Node[] = [{ lane: "api", title: "Route asks", note: "the step's own code names this tool" }, harnessNode(start, refused)];
+        if (!refused) nodes.push(...toolNodes(name, start, end));
+        out.push({ kind: "chain", ts: (start ?? end ?? refused ?? e).ts_ms, nodes });
+        continue;
+      }
+      i++;
+    }
+    return out;
+  }
+
+  function nodeEl(node: Node): HTMLElement {
+    const box = el("button", `node lane-${node.lane}${node.status ? ` st-${node.status}` : ""}`);
+    box.type = "button";
+    box.append(el("b", undefined, node.title));
+    if (node.code) box.append(el("code", undefined, node.code));
+    if (node.note) box.append(el("small", undefined, node.note));
+    if (node.event) box.addEventListener("click", () => showDetail(node.event!, box));
+    else box.disabled = true;
+    return box;
+  }
+
+  function renderRun(runId: string): void {
+    const events = drawnRuns.get(runId) ?? [];
+    if (events.length === 0) return;
+    timeline.querySelector(".empty")?.remove();
+    let block = timeline.querySelector<HTMLDetailsElement>(`[data-run="${runId}"]`);
+    if (!block) {
+      block = el("details", "run");
+      block.dataset.run = runId;
+      // Only your own clicks keep a step open; the latest step is open by default.
+      block.addEventListener("click", (event) => {
+        if (!(event.target as HTMLElement).closest("summary")) return;
+        if (block!.open) openRuns.delete(runId); else openRuns.add(runId);
+      });
+      timeline.append(block);
+    }
+    const start = events.find((e) => e.kind === "run_start");
+    const end = events.find((e) => e.kind === "run_end");
+    const first = Math.min(...events.map((e) => e.ts_ms));
+    const usedAgent = events.some((e) => e.kind === "agent_step" || (e.kind === "model_call" && /^agent step/.test(e.name)));
+    const summary = el("summary", "run-head");
+    summary.append(el("span", "when", stamp(start?.ts_ms ?? first)));
+    summary.append(el("h3", undefined, start?.name ?? "Step"));
+    const status = end ? str(end.status) : "running";
+    summary.append(el("span", `badge ${status}`, status === "succeeded" ? "done" : status));
+    if (usedAgent) summary.append(el("span", "badge agent", "agent loop"));
+    if (end) summary.append(el("span", "meta", `${ms(end.duration_ms)} · ${str(end.detail.tool_calls)} tool call${end.detail.tool_calls === 1 ? "" : "s"} · ${str(end.detail.model_calls)} model call${end.detail.model_calls === 1 ? "" : "s"}`));
+    const body = el("div", "beats");
+    for (const beat of beats(events)) {
+      const row = el("div", `beat ${beat.kind}${beat.tone ? ` tone-${beat.tone}` : ""}`);
+      row.append(el("span", "t", clock(beat.ts)));
+      const chain = el("div", "chain");
+      beat.nodes.forEach((node, index) => {
+        if (index) chain.append(el("span", "arrow", "→"));
+        chain.append(nodeEl(node));
+      });
+      row.append(chain);
+      body.append(row);
+    }
+    if (!end) body.append(el("p", "running", "Working…"));
+    block.replaceChildren(summary, body);
+    block.open = openRuns.has(runId) || runId === latestRun;
+  }
+
+  function collapseOthers(keep: string): void {
+    openRuns.clear();
+    timeline.querySelectorAll<HTMLDetailsElement>("details.run").forEach((d) => { d.open = d.dataset.run === keep; });
+  }
+
+  function logRow(event: AgentEvent): void {
+    const row = el("button", `log-row lane-${event.lane}`);
+    row.type = "button";
+    row.append(el("span", "t", clock(event.ts_ms)), el("span", "lane", event.lane), el("span", "kind", event.kind), el("span", "name", event.kind === "state_change" ? stateName(str(event.detail.to)) : toolName(event.name)), el("span", "st", str(event.status)));
+    row.addEventListener("click", () => showDetail(event, row));
+    logView.append(row);
+  }
+
+  function draw(event: AgentEvent): void {
+    const isNewRun = !drawnRuns.has(event.run_id);
+    drawnRuns.set(event.run_id, [...(drawnRuns.get(event.run_id) ?? []), event]);
+    if (isNewRun) {
+      const previous = latestRun;
+      latestRun = event.run_id;
+      // The last step closes as the next starts, unless you opened it yourself.
+      if (replaying) collapseOthers(event.run_id);
+      else if (previous && !openRuns.has(previous)) {
+        const old = timeline.querySelector<HTMLDetailsElement>(`[data-run="${previous}"]`);
+        if (old) old.open = false;
+      }
+    }
+    if (event.kind === "state_change") {
+      const to = str(event.detail.to) || str(event.state);
+      if (to) { currentState = to; if (!reached.has(to)) reached.set(to, event.ts_ms); renderJourney(); void refreshTools(); }
+    }
+    if (event.kind === "approval") { approvals.set(event.name, event); renderApprovals(); renderJourney(); }
+    renderRun(event.run_id);
+    logRow(event);
+    $<HTMLElement>("#run-count").textContent = `${drawnRuns.size} step${drawnRuns.size === 1 ? "" : "s"} so far`;
+    const target = view === "flow" ? timeline : logView;
+    target.scrollTop = target.scrollHeight;
+  }
+
+  function showDetail(event: AgentEvent, node: HTMLElement): void {
+    selected?.classList.remove("selected");
+    selected = node;
+    node.classList.add("selected");
+    $<HTMLElement>("#detail-title").textContent = event.kind === "state_change" ? stateName(str(event.detail.to)) : toolName(event.name);
     const facts = $<HTMLElement>("#detail-facts");
     facts.replaceChildren();
     const rows: [string, string][] = [
-      ["Kind", event.kind], ["Lane", event.lane], ["Name", event.name], ["Status", str(event.status)],
-      ["State", str(event.state)], ["Duration", ms(event.duration_ms)],
-      ["Time", new Date(event.ts_ms).toLocaleTimeString()], ["Run", event.run_id.slice(0, 8)],
+      ["What", event.kind.replaceAll("_", " ")], ["Who", event.lane], ["Code name", event.name], ["Status", str(event.status)],
+      ["State", event.state ? `${stateName(event.state)} (${event.state})` : ""], ["Took", ms(event.duration_ms)],
+      ["When", stamp(event.ts_ms)], ["Run", event.run_id.slice(0, 8)],
     ];
     for (const [label, value] of rows) if (value) facts.append(el("dt", "", label), el("dd", "", value));
     $<HTMLElement>("#detail-json").textContent = JSON.stringify(event.detail, null, 2);
@@ -192,16 +386,37 @@
   $<HTMLButtonElement>("#detail-close").addEventListener("click", () => {
     $<HTMLElement>("#detail").hidden = true;
     layout.classList.remove("with-detail");
-    selectedChip?.classList.remove("selected");
+    selected?.classList.remove("selected");
   });
+
+  $<HTMLButtonElement>("#expand-all").addEventListener("click", () => {
+    timeline.querySelectorAll<HTMLDetailsElement>("details.run").forEach((d) => { d.open = true; openRuns.add(d.dataset.run!); });
+  });
+  $<HTMLButtonElement>("#collapse-all").addEventListener("click", () => collapseOthers(latestRun));
+
+  function setView(next: "flow" | "log"): void {
+    view = next;
+    timeline.hidden = next !== "flow";
+    logView.hidden = next !== "log";
+    $<HTMLElement>(".timeline-tools").classList.toggle("log-mode", next === "log");
+    for (const [id, value] of [["#view-flow", "flow"], ["#view-log", "log"]] as const) {
+      $<HTMLButtonElement>(id).classList.toggle("on", value === next);
+      $<HTMLButtonElement>(id).setAttribute("aria-pressed", String(value === next));
+    }
+  }
+  $<HTMLButtonElement>("#view-flow").addEventListener("click", () => setView("flow"));
+  $<HTMLButtonElement>("#view-log").addEventListener("click", () => setView("log"));
 
   // ---- which session is shown ----------------------------------------------------------------
 
   function resetView(): void {
     timeline.replaceChildren(el("p", "empty big", "Use the side panel. Each step you take shows up here as it happens."));
-    $<HTMLElement>("#approvals").replaceChildren(el("li", "empty", "None yet"));
-    $<HTMLElement>("#state-now").textContent = "None yet";
-    $<HTMLElement>("#state-path").replaceChildren();
+    logView.replaceChildren();
+    drawnRuns.clear(); openRuns.clear(); reached.clear(); approvals.clear();
+    latestRun = ""; currentState = "";
+    renderApprovals();
+    renderJourney();
+    $<HTMLElement>("#run-count").textContent = "";
   }
 
   function showSession(sessionId: string): void {
@@ -209,7 +424,7 @@
     resetView();
     const row = sessions.find((item) => item.session_id === sessionId);
     $<HTMLElement>("#session-title").textContent = row ? `${row.title}${row.retailer ? ` · ${row.retailer.replace("_", " ")}` : ""}` : "New session";
-    if (row) setState(row.state);
+    if (row) { currentState = row.state; renderJourney(); }
     for (const event of bySession.get(sessionId) ?? []) draw(event);
     void refreshTools();
   }
@@ -220,7 +435,7 @@
     } catch { return; }
     const current = picker.value;
     picker.replaceChildren(new Option("Follow the newest session", ""));
-    for (const row of sessions) picker.append(new Option(`${row.title} · ${row.state.toLowerCase().replaceAll("_", " ")}`, row.session_id));
+    for (const row of sessions) picker.append(new Option(`${row.title} · ${stateName(row.state).toLocaleLowerCase()}`, row.session_id));
     picker.value = follow ? "" : current || shown;
   }
 
@@ -235,7 +450,7 @@
   function accept(event: AgentEvent): void {
     if (seen.has(event.id)) return;
     seen.add(event.id);
-    let sessionId = event.session_id ?? runSession.get(event.run_id) ?? null;
+    const sessionId = event.session_id ?? runSession.get(event.run_id) ?? null;
     if (!sessionId) { // a run that is creating its session: hold until its id is known
       pendingByRun.set(event.run_id, [...(pendingByRun.get(event.run_id) ?? []), event]);
       return;
@@ -259,7 +474,7 @@
     const source = new EventSource(`${api}/api/v1/internals/stream${query}`);
     source.addEventListener("agent", (message) => accept(JSON.parse((message as MessageEvent).data) as AgentEvent));
     source.addEventListener("ready", () => {
-      connection.textContent = "Live"; connection.className = "pill live";
+      if (!replaying) { connection.textContent = "Live"; connection.className = "pill live"; }
       void loadSessions().then(() => { if (!shown && sessions[0]) showSession(sessions[0].session_id); });
     });
     source.onerror = () => {
@@ -269,11 +484,29 @@
 
   // ---- replay ----------------------------------------------------------------------------------
 
+  function replayControls(on: boolean): void {
+    for (const id of ["#pause", "#step", "#speed", "#live"]) $<HTMLElement>(id).hidden = !on;
+    $<HTMLButtonElement>("#pause").textContent = "Pause";
+  }
+
   function stopReplay(): void {
     window.clearTimeout(replayTimer);
-    replaying = false;
-    $<HTMLButtonElement>("#live").hidden = true;
+    replaying = false; paused = false; replayQueue = [];
+    replayControls(false);
     connection.textContent = "Live"; connection.className = "pill live";
+  }
+
+  function nextReplayEvent(): void {
+    if (!replaying) return;
+    const event = replayQueue.shift();
+    if (!event) { connection.textContent = "Replay finished"; return; }
+    draw(event);
+    if (paused) return;
+    const gap = replayQueue.length ? replayQueue[0].ts_ms - event.ts_ms : 0;
+    const speed = Number($<HTMLSelectElement>("#speed").value) || 1;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Real gaps, squeezed: quick steps stay quick, long waits shrink to about a second.
+    replayTimer = window.setTimeout(nextReplayEvent, reduced ? 0 : Math.min(1400, Math.max(300, gap)) / speed);
   }
 
   $<HTMLButtonElement>("#replay").addEventListener("click", async () => {
@@ -285,22 +518,23 @@
     } catch { return; }
     replaying = true;
     resetView();
+    replayQueue = events;
     connection.textContent = "Replay"; connection.className = "pill replay";
-    $<HTMLButtonElement>("#live").hidden = false;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let index = 0;
-    const next = (): void => {
-      if (!replaying || index >= events.length) { if (replaying) stopReplay(); return; }
-      const event = events[index++];
-      draw(event);
-      const gap = index < events.length ? events[index].ts_ms - event.ts_ms : 0;
-      // Real gaps, squeezed: quick steps stay quick, long waits shrink to under a second.
-      replayTimer = window.setTimeout(next, reduced ? 0 : Math.min(900, Math.max(180, gap)));
-    };
-    next();
+    replayControls(true);
+    nextReplayEvent();
   });
 
+  $<HTMLButtonElement>("#pause").addEventListener("click", () => {
+    paused = !paused;
+    $<HTMLButtonElement>("#pause").textContent = paused ? "Resume" : "Pause";
+    if (paused) window.clearTimeout(replayTimer); else nextReplayEvent();
+  });
+  $<HTMLButtonElement>("#step").addEventListener("click", () => {
+    if (!paused) { paused = true; window.clearTimeout(replayTimer); $<HTMLButtonElement>("#pause").textContent = "Resume"; }
+    nextReplayEvent();
+  });
   $<HTMLButtonElement>("#live").addEventListener("click", () => { stopReplay(); showSession(shown); });
 
+  renderJourney();
   connect();
 })();
