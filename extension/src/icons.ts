@@ -18,6 +18,16 @@ const ICON_PATHS: Record<string, string> = {
   basket: "M5 10h14l-1.6 9a2 2 0 0 1-2 1.6H8.6a2 2 0 0 1-2-1.6zM9 10l3-6 3 6M10 14v3M14 14v3",
   check: "M5 12.5l4.5 4.5L19 7.5",
   clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
+  star: "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5a7.5 7.5 0 0 1 15 0",
+  server: "M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.01M8 16.5h.01M12 7.5h5M12 16.5h5",
+  shield: "M12 3l7.5 3v5.5c0 4.5-3.2 8.2-7.5 9.5-4.3-1.3-7.5-5-7.5-9.5V6zM9 12l2 2 4-4",
+  chip: "M8 8h8v8H8zM5 10h3M5 14h3M16 10h3M16 14h3M10 5v3M14 5v3M10 16v3M14 16v3",
+  store: "M4 9l1.5-5h13L20 9M4 9h16v2a2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0zM5.5 13v7h13v-7M10 20v-4h4v4",
+  flag: "M6 21V4M6 4h11l-2 4 2 4H6",
+  stop: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 8.5l7 7M15.5 8.5l-7 7",
+  wrench: "M14.5 6.5a4 4 0 0 0-5.3 5.3L4 17l3 3 5.2-5.2a4 4 0 0 0 5.3-5.3l-2.6 2.6-2.4-.6-.6-2.4z",
+  tool: "M5 7h14M5 12h14M5 17h9",
 };
 
 const ICON_WORDS: [string, string[]][] = [
@@ -66,4 +76,32 @@ function ingredientIcon(name: string, size = 20): HTMLSpanElement {
   span.className = `ing-icon ing-${ingredientIconName(name)}`;
   span.append(iconSvg(ingredientIconName(name), size));
   return span;
+}
+
+// Basics most Indian kitchens keep. They start marked "have enough" in the pantry check,
+// and you can say you don't keep one; that choice is remembered on this computer.
+const KITCHEN_BASICS: { label: string; names: string[] }[] = [
+  { label: "salt", names: ["salt", "table salt", "sea salt"] },
+  { label: "sugar", names: ["sugar", "white sugar", "caster sugar", "granulated sugar"] },
+  { label: "cooking oil", names: ["oil", "cooking oil", "vegetable oil", "sunflower oil", "refined oil", "groundnut oil", "rapeseed oil"] },
+  { label: "mustard oil", names: ["mustard oil"] },
+  { label: "ghee", names: ["ghee", "clarified butter"] },
+  { label: "turmeric", names: ["turmeric", "ground turmeric", "turmeric powder", "haldi"] },
+  { label: "red chilli powder", names: ["chilli powder", "red chilli powder", "kashmiri chilli powder", "chili powder"] },
+  { label: "cumin seeds", names: ["cumin", "cumin seeds", "cumin seed", "jeera", "ground cumin"] },
+  { label: "mustard seeds", names: ["mustard seeds", "mustard seed", "black mustard seeds"] },
+  { label: "coriander powder", names: ["coriander powder", "ground coriander"] },
+  { label: "garam masala", names: ["garam masala"] },
+  { label: "black pepper", names: ["black pepper", "pepper", "ground black pepper"] },
+  { label: "asafoetida", names: ["asafoetida", "hing"] },
+  { label: "tea", names: ["tea", "tea leaves"] },
+  { label: "rice", names: ["rice", "basmati rice"] },
+  { label: "wheat flour", names: ["atta", "wheat flour", "whole wheat flour", "chapati flour"] },
+  { label: "water", names: ["water", "hot water", "cold water", "warm water", "boiling water"] },
+];
+
+function kitchenBasic(name: string): string | null {
+  const text = name.trim().toLocaleLowerCase();
+  for (const basic of KITCHEN_BASICS) if (basic.names.includes(text)) return basic.label;
+  return null;
 }

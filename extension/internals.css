@@ -200,3 +200,19 @@ pre { margin: 0 0 10px; padding: 12px; border-radius: 12px; background: #2a2926;
   .side { border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; flex-wrap: wrap; }
   .side .panel { flex: 1 1 260px; }
 }
+
+/* Small line icons on every node and in the legend */
+.node b { display: flex; align-items: center; gap: 6px; }
+.node b .icon { flex: none; opacity: 0.85; }
+.node.lane-model b .icon { color: var(--model); }
+.node.lane-retailer b .icon { color: var(--shop); }
+.node.lane-harness b .icon { color: var(--good); }
+.node.lane-user b .icon, .node.st-bad b .icon { color: var(--accent); }
+.who .icon { flex: none; }
+.who::before { display: none; }
+.who-user .icon { color: var(--accent); }
+.who-api .icon { color: var(--muted); }
+.who-harness .icon { color: var(--good); }
+.who-model .icon { color: var(--model); }
+.who-retailer .icon { color: var(--shop); }
+.who { padding: 2px 8px; border-radius: 999px; background: var(--panel); }

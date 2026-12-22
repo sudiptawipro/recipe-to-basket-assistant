@@ -273,10 +273,15 @@
     return out;
   }
 
-  function nodeEl(node: Node): HTMLElement {
+  const LANE_ICON: Record<string, string> = { user: "user", api: "server", harness: "shield", model: "chip", retailer: "store", local: "tool" };
+
+  function nodeEl(node: Node, tone?: string): HTMLElement {
     const box = el("button", `node lane-${node.lane}${node.status ? ` st-${node.status}` : ""}`);
     box.type = "button";
-    box.append(el("b", undefined, node.title));
+    const icon = node.status === "bad" ? "stop" : tone === "state" ? "flag" : tone === "approval" ? "check" : tone === "fallback" ? "wrench" : LANE_ICON[node.lane] ?? "tool";
+    const title = el("b");
+    title.append(iconSvg(icon, 15), el("span", undefined, node.title));
+    box.append(title);
     if (node.code) box.append(el("code", undefined, node.code));
     if (node.note) box.append(el("small", undefined, node.note));
     if (node.event) box.addEventListener("click", () => showDetail(node.event!, box));
@@ -317,7 +322,7 @@
       const chain = el("div", "chain");
       beat.nodes.forEach((node, index) => {
         if (index) chain.append(el("span", "arrow", "→"));
-        chain.append(nodeEl(node));
+        chain.append(nodeEl(node, beat.tone));
       });
       row.append(chain);
       body.append(row);
@@ -535,6 +540,9 @@
   });
   $<HTMLButtonElement>("#live").addEventListener("click", () => { stopReplay(); showSession(shown); });
 
+  for (const [cls, icon] of [["who-user", "user"], ["who-api", "server"], ["who-harness", "shield"], ["who-model", "chip"], ["who-retailer", "store"]]) {
+    document.querySelector(`.${cls}`)?.prepend(iconSvg(icon, 15));
+  }
   renderJourney();
   connect();
 })();
