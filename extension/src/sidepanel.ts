@@ -304,8 +304,12 @@ async function refreshClipTarget(): Promise<void> {
     target.textContent = `${activeTab?.title || "This page"} · ${where}`;
     button.disabled = sessionId !== "";
   } else {
-    target.textContent = "Open a recipe page in this window, then come back here.";
-    button.disabled = true;
+    // Chrome hides a tab's address from the panel until the extension may see it. Keep the
+    // button on: pressing it asks Chrome, or says what to do if Chrome still won't share it.
+    target.textContent = activeTab?.id !== undefined
+      ? "Press Clip to read the recipe on the page in this tab."
+      : "Open a recipe page in this window, then come back here.";
+    button.disabled = sessionId !== "" || activeTab?.id === undefined;
   }
 }
 
@@ -367,9 +371,21 @@ async function startSession(body: Record<string, unknown>, button: HTMLButtonEle
 
 $<HTMLButtonElement>("#clip-page").addEventListener("click", async (event) => {
   const button = event.currentTarget as HTMLButtonElement;
-  if (!activeTab?.url) return;
-  const clipped = isSample(activeTab.url) ? await sampleClip() : await tabClip(activeTab);
-  await startSession({ clipped }, button, `Reading ${clipped.title ?? "the page"}…`);
+  if (!activeTab?.url) await refreshClipTarget();
+  const url = activeTab?.url;
+  if (!url || !(isSample(url) || /^https?:\/\//.test(url))) {
+    showError(statusMessage, new Error(
+      "Chrome isn't letting the panel see this tab. In the extension folder run npm run build, press Reload on the extension in chrome://extensions, then try again. Or paste the page's link in B.",
+    ), "");
+    return;
+  }
+  let clipped: Awaited<ReturnType<typeof tabClip>> | Awaited<ReturnType<typeof sampleClip>>;
+  if (isSample(url)) clipped = await sampleClip();
+  else {
+    clipped = await tabClip(activeTab!);
+    if (clipped.jsonld.length === 0) statusMessage.textContent = "Chrome didn't allow reading this page, so the backend reads it from its link instead…";
+  }
+  await startSession({ clipped }, button, clipped.jsonld.length ? `Reading ${clipped.title ?? "the page"}…` : statusMessage.textContent || "Reading the page from its link…");
 });
 
 $<HTMLButtonElement>("#use-sample").addEventListener("click", async (event) => {
