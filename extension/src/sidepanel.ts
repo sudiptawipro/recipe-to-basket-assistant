@@ -6,8 +6,8 @@ type PantryItem = { id: number; name: string; quantity: string; unit: string | n
 type Candidate = { retailer: string; retailer_product_id: string; retailer_variant_id?: string | null; ingredient_name: string; display_name: string; brand: string | null; pack_quantity: string; pack_unit: string; available: boolean; confidence: string; reason: string; unit_price: string; recommended_quantity?: number | null; estimated_total?: string | null; image_url?: string | null };
 type ProductResults = { ingredient_name: string; missing_quantity: string; unit: string; candidates: Candidate[]; pick_product_id?: string | null; pick_quantity?: number | null; pick_reason?: string | null; best_value_product_id?: string | null; best_value_quantity?: number | null; best_value_note?: string | null; not_available?: boolean; hidden?: number; query?: string | null };
 type Cart = {
-  retailer: string; items: { product: Candidate; quantity: number; line_total: string }[]; payable_amount: string; cart_version: string;
-  live?: boolean; estimated?: boolean; bill_lines?: { label: string; value: string }[]; notices?: string[]; replaces?: string[]; address_id?: string | null; address_label?: string | null;
+  retailer: string; items: { product: Candidate; quantity: number; line_total: string; note?: string | null }[]; payable_amount: string; cart_version: string;
+  live?: boolean; estimated?: boolean; bill_lines?: { label: string; value: string }[]; notices?: string[]; replaces?: string[]; address_id?: string | null; address_label?: string | null; address_mismatch?: boolean;
 };
 type PaymentOption = { key: string; label: string; method: string; intent_app: string | null; qr: boolean; note: string | null };
 type PendingPayment = { paas_id: string; transaction_id: string | null; upi_intent_url: string | null; bridge_url: string | null; is_qr: boolean; poll_interval_seconds: number; max_poll_seconds: number };
@@ -158,6 +158,15 @@ function markBusy(button: HTMLButtonElement | null): () => void {
 const money = (value: string | number): string => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(value));
 const plain = (value: string | number): string => String(Number(value));
 
+// "6 pieces", "1 clove", "2 bunches"; units such as g, ml and tsp stay as they are.
+const COUNTED_UNITS = new Set(["piece", "clove", "can", "pack", "slice", "bunch", "sprig", "pinch", "cup", "inch"]);
+function amountText(value: string | number, unit: string | null | undefined): string {
+  const number = plain(value);
+  if (!unit) return number;
+  const many = Number(value) !== 1 && COUNTED_UNITS.has(unit);
+  return `${number} ${many ? (/(ch|sh)$/.test(unit) ? `${unit}es` : `${unit}s`) : unit}`;
+}
+
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${api}${path}`, init).catch(() => {
     throw new Error("Could not reach the local API. Is the backend running on port 8000?");
@@ -228,9 +237,15 @@ async function refreshConnection(): Promise<boolean> {
     const connection = await apiRequest<{ connected: boolean }>("/api/v1/retailers/swiggy/status");
     badge.textContent = connection.connected ? "Swiggy connected" : "Swiggy not connected";
     badge.className = `conn-badge ${connection.connected ? "on" : "off"}`;
-    text.textContent = connection.connected ? "Your Swiggy account is connected." : "Connect your Swiggy account to search and order.";
-    text.className = connection.connected ? "ok" : "";
+    text.textContent = connection.connected ? "Connected to Swiggy Instamart" : "Swiggy isn't connected yet";
+    $("#swiggy-connection").className = `conn-card ${connection.connected ? "on" : "off"}`;
+    const dot = $("#swiggy-connection").querySelector(".conn-dot")!;
+    dot.replaceChildren(...(connection.connected ? [iconSvg("check", 14)] : []));
+    $("#shop-connected").hidden = !connection.connected;
+    $("#swiggy-conn-sub").hidden = !connection.connected;
     link.hidden = connection.connected;
+    $("#swiggy-connect-hint").hidden = connection.connected;
+    $("#address-block").hidden = !connection.connected;
     return connection.connected;
   } catch {
     badge.textContent = "Backend offline";
@@ -250,17 +265,40 @@ async function refreshSwiggyAddresses(): Promise<void> {
     const addresses = await apiRequest<{ id: string; label: string }[]>("/api/v1/retailers/swiggy/addresses");
     addressSelect.replaceChildren();
     for (const address of addresses) {
-      const option = el("option", undefined, address.label); option.value = address.id; addressSelect.append(option);
+      const option = el("option", undefined, address.label); option.value = address.id; option.title = address.label; addressSelect.append(option);
     }
-    status.textContent = addresses.length ? `${addresses.length} saved address${addresses.length === 1 ? "" : "es"} loaded from Swiggy.` : "No saved Swiggy addresses found.";
+    showFullAddress();
+    const sub = $("#swiggy-conn-sub");
+    sub.textContent = `Searching and ordering use your own Swiggy account · ${addresses.length} saved address${addresses.length === 1 ? "" : "es"}`;
+    sub.hidden = false;
+    status.textContent = addresses.length ? "" : "No saved Swiggy addresses found. Add one in the Swiggy app, then check again.";
   } catch (error) { showError(status, error, "Could not load Swiggy addresses."); }
   finally { done(); }
 }
 
+// A long address is cut to one line in the list; the full text shows under it.
+function showFullAddress(): void {
+  const select = $<HTMLSelectElement>("#swiggy-address");
+  $("#address-full").textContent = select.selectedOptions[0]?.value ? select.selectedOptions[0].textContent ?? "" : "";
+}
+$<HTMLSelectElement>("#swiggy-address").addEventListener("change", showFullAddress);
+
 $<HTMLButtonElement>("#refresh-swiggy-addresses").addEventListener("click", () => { void refreshSwiggyAddresses(); });
-// Coming back from the Swiggy sign-in tab refreshes the badge by itself.
-window.addEventListener("focus", () => { void refreshConnection(); });
-void refreshConnection();
+// Coming back from the Swiggy sign-in tab refreshes the card, and loads addresses once connected.
+const syncSwiggy = async (): Promise<void> => {
+  if (await refreshConnection() && !$<HTMLSelectElement>("#swiggy-address").value) await refreshSwiggyAddresses();
+};
+window.addEventListener("focus", () => { void syncSwiggy(); });
+void syncSwiggy();
+
+for (const mark of Array.from(document.querySelectorAll<HTMLElement>(".shop-mark[data-icon]"))) mark.append(iconSvg(mark.dataset.icon!, 22));
+for (const radio of Array.from(document.querySelectorAll<HTMLInputElement>('input[name="shop"]'))) {
+  radio.addEventListener("change", () => {
+    const select = $<HTMLSelectElement>("#retailer");
+    select.value = radio.value;
+    select.dispatchEvent(new Event("change"));
+  });
+}
 
 $<HTMLSelectElement>("#retailer").addEventListener("change", (event) => {
   const swiggy = (event.currentTarget as HTMLSelectElement).value === "swiggy_instamart";
@@ -304,8 +342,12 @@ async function refreshClipTarget(): Promise<void> {
     target.textContent = `${activeTab?.title || "This page"} · ${where}`;
     button.disabled = sessionId !== "";
   } else {
-    target.textContent = "Open a recipe page in this window, then come back here.";
-    button.disabled = true;
+    // Chrome hides a tab's address from the panel until the extension may see it. Keep the
+    // button on: pressing it asks Chrome, or says what to do if Chrome still won't share it.
+    target.textContent = activeTab?.id !== undefined
+      ? "Press Clip to read the recipe on the page in this tab."
+      : "Open a recipe page in this window, then come back here.";
+    button.disabled = sessionId !== "" || activeTab?.id === undefined;
   }
 }
 
@@ -367,9 +409,21 @@ async function startSession(body: Record<string, unknown>, button: HTMLButtonEle
 
 $<HTMLButtonElement>("#clip-page").addEventListener("click", async (event) => {
   const button = event.currentTarget as HTMLButtonElement;
-  if (!activeTab?.url) return;
-  const clipped = isSample(activeTab.url) ? await sampleClip() : await tabClip(activeTab);
-  await startSession({ clipped }, button, `Reading ${clipped.title ?? "the page"}…`);
+  if (!activeTab?.url) await refreshClipTarget();
+  const url = activeTab?.url;
+  if (!url || !(isSample(url) || /^https?:\/\//.test(url))) {
+    showError(statusMessage, new Error(
+      "Chrome isn't letting the panel see this tab. In the extension folder run npm run build, press Reload on the extension in chrome://extensions, then try again. Or paste the page's link in B.",
+    ), "");
+    return;
+  }
+  let clipped: Awaited<ReturnType<typeof tabClip>> | Awaited<ReturnType<typeof sampleClip>>;
+  if (isSample(url)) clipped = await sampleClip();
+  else {
+    clipped = await tabClip(activeTab!);
+    if (clipped.jsonld.length === 0) statusMessage.textContent = "Chrome didn't allow reading this page, so the backend reads it from its link instead…";
+  }
+  await startSession({ clipped }, button, clipped.jsonld.length ? `Reading ${clipped.title ?? "the page"}…` : statusMessage.textContent || "Reading the page from its link…");
 });
 
 $<HTMLButtonElement>("#use-sample").addEventListener("click", async (event) => {
@@ -662,7 +716,7 @@ function showPantrySummary(items: Missing[]): void {
     const isCovered = (item as Missing & { enough?: boolean }).enough || (!item.uncertain && Number(item.missing_quantity ?? 0) <= 0);
     const row = el("div", `ingredient-status ${item.uncertain ? "needs-review" : isCovered ? "covered" : "to-buy"}`);
     const name = el("strong"); name.append(ingredientIcon(item.name, 16), document.createTextNode(` ${item.name}`));
-    const amount = el("span", undefined, (item as Missing & { enough?: boolean }).enough ? "You have enough" : item.uncertain ? "No amount, not searched" : isCovered ? "In your pantry" : `Need ${plain(item.missing_quantity ?? 0)} ${item.unit ?? ""}`.trim());
+    const amount = el("span", undefined, (item as Missing & { enough?: boolean }).enough ? "You have enough" : item.uncertain ? "No amount, not searched" : isCovered ? "In your pantry" : `Need ${amountText(item.missing_quantity ?? 0, item.unit)}`);
     row.append(name, amount); list.append(row);
   }
   details.append(list);
@@ -778,7 +832,7 @@ function renderProductGroup(): void {
   const head = el("div", "ingredient-head");
   head.append(ingredientIcon(item.ingredient_name, 28));
   const headText = el("div");
-  headText.append(el("h3", undefined, item.ingredient_name), el("p", "meta", `Need ${plain(item.missing_quantity)} ${item.unit}${item.query ? ` · also searched “${item.query}”` : ""}`));
+  headText.append(el("h3", undefined, item.ingredient_name), el("p", "meta", `Need ${amountText(item.missing_quantity, item.unit)}${item.query ? ` · also searched “${item.query}”` : ""}`));
   head.append(headText);
   target.append(head);
   if (item.candidates.length === 0) {
@@ -854,7 +908,7 @@ function renderProductGroup(): void {
   $<HTMLButtonElement>("#product-prev").disabled = activeProductIndex === 0;
   const last = activeProductIndex === productGroups.length - 1;
   $<HTMLButtonElement>("#product-next").disabled = last;
-  $<HTMLButtonElement>("#product-next").textContent = last ? "Last one" : `Next: ${productGroups[activeProductIndex + 1].ingredient_name}`;
+  $<HTMLButtonElement>("#product-next").textContent = last ? "Last one" : `Next: ${productGroups[activeProductIndex + 1].ingredient_name} →`;
   $<HTMLButtonElement>("#product-prev").textContent = activeProductIndex === 0 ? "Back" : `Back: ${productGroups[activeProductIndex - 1].ingredient_name}`;
   preview.hidden = false;
   preview.textContent = `Review my basket (${selectedProducts.size} of ${productGroups.length} picked)`;
@@ -904,6 +958,7 @@ function renderCart(target: HTMLElement, cart: Cart): void {
   for (const item of cart.items) {
     const row = el("li");
     row.append(ingredientIcon(item.product.ingredient_name, 16), el("span", "what", `${item.quantity} × ${item.product.brand ? `${item.product.brand} ` : ""}${productName(item.product)} (${plain(item.product.pack_quantity)} ${item.product.pack_unit})`), el("span", "amount", money(item.line_total)));
+    if (item.note) row.append(el("p", "line-note", item.note));
     list.append(row);
   }
   target.append(list);
@@ -915,8 +970,56 @@ function renderCart(target: HTMLElement, cart: Cart): void {
   const total = el("p", "total");
   total.append(el("span", undefined, cart.estimated ? "Estimated total" : "To pay"), el("span", undefined, money(cart.payable_amount)));
   target.append(total);
-  if (cart.address_label) target.append(paragraph(`Delivering to: ${cart.address_label}`));
+  if (cart.address_mismatch) target.append(addressCheck(cart));
+  else if (cart.address_label) target.append(paragraph(`Delivering to: ${cart.address_label}`));
   for (const notice of cart.notices ?? []) target.append(paragraph(notice, "warning"));
+}
+
+// Swiggy's cart can be set to another saved address (for example, changed in the app).
+// Show both and offer one press that updates the cart with your chosen address.
+function chosenAddressLabel(): string {
+  const select = $<HTMLSelectElement>("#swiggy-address");
+  return select.selectedOptions[0]?.value ? select.selectedOptions[0].textContent ?? "" : "the address you chose";
+}
+
+function addressCheck(cart: Cart): HTMLElement {
+  const box = el("div", "address-check keep-live");
+  box.append(paragraph("Your Swiggy cart is set to a different delivery address than the one you picked here."));
+  const both = el("dl");
+  both.append(el("dt", undefined, "Swiggy cart"), el("dd", undefined, cart.address_label || "Another saved address"),
+    el("dt", undefined, "You picked"), el("dd", undefined, chosenAddressLabel()));
+  box.append(both);
+  if (!cart.estimated) {
+    const fix = el("button", "keep-live", "Update the cart with my address"); fix.type = "button";
+    fix.addEventListener("click", () => { void useChosenAddress(fix); });
+    box.append(fix, paragraph("This updates your Swiggy cart again with the same items, delivered to the address you picked.", "meta"));
+  }
+  return box;
+}
+
+async function useChosenAddress(button: HTMLButtonElement): Promise<void> {
+  const status = $("#verified-cart");
+  const done = markBusy(button);
+  try {
+    // Reopen the product step on the server, then send the same approved items again.
+    await apiRequest<Session>(`/api/v1/sessions/${sessionId}/rewind`, jsonBody({ to: "products" }));
+    await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart/approve`, jsonBody({ selections: cartSelections, approved: true }));
+    currentCart = await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart`);
+    done();
+    showVerifiedCart(currentCart);
+  } catch (error) { done(); showError(status, error, "Could not update the cart's address."); }
+}
+
+function showVerifiedCart(cart: Cart): void {
+  const status = $("#verified-cart");
+  renderCart(status, cart);
+  status.prepend(paragraph(cart.live ? "Read back from your Swiggy cart. This is what the order will contain." : "Mock cart read-back verified.", "ok"));
+  status.hidden = false;
+  const next = $<HTMLButtonElement>("#to-order");
+  next.hidden = false; next.classList.add("keep-live");
+  // The order waits until the cart and your chosen address agree.
+  next.disabled = Boolean(cart.address_mismatch);
+  next.title = cart.address_mismatch ? "Update the cart with your address first" : "";
 }
 
 $<HTMLButtonElement>("#preview-cart").addEventListener("click", async () => {
@@ -948,12 +1051,8 @@ $<HTMLButtonElement>("#approve-cart").addEventListener("click", async () => {
     await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart/approve`, jsonBody({ selections: cartSelections, approved: true }));
     currentCart = await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart`);
     done(); button.disabled = true;
-    renderCart(status, currentCart);
-    status.prepend(paragraph(currentCart.live ? "Read back from your Swiggy cart. This is what the order will contain." : "Mock cart read-back verified.", "ok"));
-    status.hidden = false;
+    showVerifiedCart(currentCart);
     lockStep(3);
-    const next = $<HTMLButtonElement>("#to-order");
-    next.hidden = false; next.classList.add("keep-live");
     lockStep(4);
     furthestStep = Math.max(furthestStep, 5);
     setProgress(4);

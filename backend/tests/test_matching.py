@@ -105,3 +105,33 @@ def test_counted_items_are_sized_by_typical_weight() -> None:
     assert result.best_value_product_id == "bag500"
     assert result.best_value_quantity == 1
     assert "about the weight" in (result.best_value_note or "")
+
+
+def test_chicken_thighs_by_weight_and_by_count_are_compared_fairly() -> None:
+    # 6 boneless thighs is about 660 g: two 400 g packs (Rs 570) beat three 2-piece packs (Rs 804).
+    item = {"missing_quantity": Decimal(6), "unit": "piece"}
+    result = _finish_result(
+        "chicken thighs boneless and skinless",
+        item,
+        [
+            _candidate("g400", "Premium Chicken Boneless Thigh", 400, "g", "285"),
+            _candidate("two", "Premium Chicken Thigh", 2, "piece", "268"),
+        ],
+    )
+    assert result.best_value_product_id == "g400"
+    assert result.best_value_quantity == 2
+    assert "the lowest spend" in (result.best_value_note or "")
+
+
+def test_no_best_value_claim_when_packs_cannot_be_compared() -> None:
+    # Pieces against a gram pack with no typical weight: no pack is called best value.
+    item = {"missing_quantity": Decimal(2), "unit": "piece"}
+    result = _finish_result(
+        "paneer",
+        item,
+        [
+            _candidate("g200", "Amul Paneer", 200, "g", "95"),
+            _candidate("pc", "Paneer Cube", 1, "piece", "60"),
+        ],
+    )
+    assert result.best_value_product_id is None

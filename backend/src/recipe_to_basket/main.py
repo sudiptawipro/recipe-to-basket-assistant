@@ -1371,6 +1371,12 @@ async def approve_order(
         raise HTTPException(
             status_code=409, detail="Cart changed; review and approve the current cart again"
         )
+    if cart.address_mismatch:
+        raise HTTPException(
+            status_code=409,
+            detail="Your Swiggy cart is set to another delivery address. Update the cart with "
+            "the address you chose before approving the order.",
+        )
     if (
         session.cart_version != request.cart_version
         or cart.payable_amount != request.payable_amount

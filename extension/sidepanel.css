@@ -181,10 +181,12 @@ button.secondary:hover:not(:disabled) { filter: none; border-color: var(--muted)
 .ingredient-breakdown { margin-top: 8px; }
 .ingredient-breakdown summary { color: var(--primary); font-size: 13px; font-weight: 600; cursor: pointer; }
 .ingredient-status-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.ingredient-status { display: flex; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 9px; background: var(--card); font-size: 12.5px; }
-.ingredient-status span { color: var(--muted); text-align: right; }
-.ingredient-status.covered strong { color: var(--good); }
-.ingredient-status.to-buy strong, .ingredient-status.needs-review strong { color: var(--warn); }
+.ingredient-status { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; background: var(--card); font-size: 12.5px; }
+.ingredient-status span { text-align: right; }
+/* One colour for the whole line, by status: the name and what it says on the right. */
+.ingredient-status.covered strong, .ingredient-status.covered span { color: var(--good); }
+.ingredient-status.to-buy strong, .ingredient-status.to-buy span { color: var(--warn); }
+.ingredient-status.needs-review strong, .ingredient-status.needs-review span { color: var(--muted); }
 
 /* Pantry check results */
 #pantry-results { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
@@ -235,7 +237,6 @@ button.secondary.wide { width: 100%; margin-top: 14px; }
 .bill { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 10px 2px; font-size: 13.5px; color: var(--muted); }
 .bill dt, .bill dd { margin: 0; }
 .bill dd { text-align: right; font-variant-numeric: tabular-nums; }
-.bill dd:last-of-type, .bill dt:last-of-type { color: var(--text); font-weight: 600; padding-top: 4px; border-top: 1px solid var(--line); }
 #cart-preview p.total, #verified-cart p.total {
   display: flex; justify-content: space-between; align-items: baseline;
   margin: 10px 2px 4px; font-family: var(--font-serif); font-size: 19px; font-weight: 600; color: var(--text);
@@ -441,7 +442,7 @@ button.chip:hover:not(:disabled) { filter: none; border-color: var(--muted); }
 
 /* A wide tab uses the room: two columns where it helps. */
 body.wide main { max-width: 980px; }
-body.wide .shop-setup { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 0 16px; }
+body.wide .shop-setup { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 0 16px; align-items: start; }
 body.wide .recipe-hero { grid-template-columns: 140px minmax(0, 1fr); }
 body.wide .dish-image { width: 140px; height: 140px; }
 @media (min-width: 900px) { body.wide #product-results .candidates { display: grid; grid-template-columns: 1fr 1fr; } }
@@ -529,3 +530,41 @@ button.seg:hover:not(:disabled) { filter: none; color: var(--text); }
 .pay-where.locked { opacity: 0.7; }
 
 .servings-note { margin-top: 4px; padding: 6px 10px; border-radius: var(--radius-control); background: var(--soft); color: var(--text); }
+
+/* Step 4: the shop as tiles, the Swiggy connection as one card. */
+.shop-pick { border: 0; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; min-width: 0; }
+.shop-pick legend { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 6px; padding: 0; }
+.shop-tile { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); cursor: pointer; margin: 0; }
+.shop-tile input { position: absolute; opacity: 0; pointer-events: none; }
+.shop-tile:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.shop-tile:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+.shop-mark { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--soft); color: var(--accent); }
+.shop-text { display: grid; gap: 1px; min-width: 0; }
+.shop-text strong { font-size: 14.5px; }
+.shop-text span { font-size: 12.5px; color: var(--muted); }
+.conn-card { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); margin-bottom: 12px; }
+.conn-line { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.conn-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.conn-card.on { background: var(--good-soft); border-color: var(--good); }
+.conn-card.on .conn-dot { display: grid; place-items: center; width: 22px; height: 22px; background: var(--good); color: #fff; }
+.conn-card.on .conn-line { color: var(--good); font-size: 15px; }
+.conn-sub { color: var(--good) !important; }
+.tile-status { margin-left: auto; flex: none; padding: 3px 9px; border-radius: 999px; background: var(--good-soft); color: var(--good); font-size: 12px; font-weight: 700; }
+.conn-card .meta { margin: 0; }
+.conn-card .link-button { font-size: 13px; }
+.button-link { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 16px; border-radius: var(--radius-control); background: var(--primary); color: var(--primary-text); font-weight: 600; text-decoration: none; }
+.button-link:hover { filter: brightness(1.06); }
+#swiggy-address { width: 100%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.address-full { margin: 6px 0 0; overflow-wrap: anywhere; }
+/* Next ingredient is the main move on this step, so it is the filled accent button. */
+.product-pager #product-next.next-primary { width: auto; margin-top: 0; padding: 8px 16px; font-weight: 650; }
+.product-pager #product-next.next-primary:disabled { background: var(--panel); color: var(--muted); box-shadow: none; }
+
+/* Review: a retailer note sits under its own line; an address mismatch is one clear block. */
+#cart-preview li .line-note, #verified-cart li .line-note { grid-column: 2 / -1; margin: 0; color: var(--warn); font-size: 13px; }
+.address-check { margin-top: 10px; padding: 12px 14px; border-radius: var(--radius-control); border: 1px solid var(--warn); background: var(--soft); display: grid; gap: 6px; font-size: 14px; }
+.address-check p { margin: 0; }
+.address-check dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; margin: 0; }
+.address-check dt { color: var(--muted); }
+.address-check dd { margin: 0; overflow-wrap: anywhere; }
+.address-check button { margin-top: 4px; }

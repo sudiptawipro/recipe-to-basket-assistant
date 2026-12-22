@@ -198,6 +198,12 @@ TYPICAL_GRAMS = {
     "egg": 55,
     "aubergine": 250,
     "shallot": 30,
+    # Meat sold by weight but written as pieces in recipes (boneless, raw).
+    "thigh": 110,
+    "breast": 200,
+    "drumstick": 100,
+    "wing": 90,
+    "fillet": 150,
 }
 
 
