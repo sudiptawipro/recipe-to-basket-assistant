@@ -338,13 +338,7 @@ class SwiggyInstamartAdapter:
             options["intentApp"] = payment.intent_app
         if payment.qr:
             options["generateUPIQR"] = True
-        if "orders_before" not in self.memory:
-            before = await self.client.call_tool(
-                "get_orders", {"count": 10, "orderType": "INSTAMART", "activeOnly": True}
-            )
-            self.memory["orders_before"] = [
-                str(order.get("orderId")) for order in before.get("orders", []) or []
-            ]
+        await self.note_open_orders()
         # Never sets confirmDuplicate: a duplicate warning goes back to the user instead.
         data = await self.client.call_tools(
             [
@@ -356,6 +350,62 @@ class SwiggyInstamartAdapter:
             timeout=60.0,
         )
         return _order_result(data[0])
+
+    async def note_open_orders(self) -> int:
+        """Record the active Instamart orders once, so a later new one can be told apart.
+
+        Kept from the first call: if you hand the cart to the Swiggy app and then come back,
+        an order you placed there in between still counts as new.
+        """
+        if "orders_before" not in self.memory:
+            before = await self.client.call_tool(
+                "get_orders", {"count": 10, "orderType": "INSTAMART", "activeOnly": True}
+            )
+            self.memory["orders_before"] = [
+                str(order.get("orderId")) for order in before.get("orders", []) or []
+            ]
+        return len(self.memory["orders_before"])
+
+    async def find_new_order(self, cart: RetailerCart) -> OrderResult | None:
+        """Read-only: an active Instamart order placed in the Swiggy app after the hand-off.
+
+        Prefers one whose total matches the verified cart. A new order with another total
+        (you changed the cart or the tip in the app) is returned with a note saying so.
+        """
+        before = self.memory.get("orders_before")
+        if before is None:
+            return None
+        data = await self.client.call_tool(
+            "get_orders", {"count": 10, "orderType": "INSTAMART", "activeOnly": True}
+        )
+        fresh = [
+            order
+            for order in data.get("orders", []) or []
+            if str(order.get("orderId")) not in before
+        ]
+        if not fresh:
+            return None
+        exact = [
+            order
+            for order in fresh
+            if (total := _money(order.get("totalAmount"))) is not None
+            and abs(total - cart.payable_amount) < 1
+        ]
+        order = (exact or fresh)[0]
+        total = _money(order.get("totalAmount"))
+        note = None
+        if not exact:
+            note = (
+                f"A new Swiggy order appeared with a total of ₹{total}, not the "
+                f"₹{cart.payable_amount} you verified here. If you changed the cart in the app, "
+                "this is probably it."
+            )
+        return OrderResult(
+            order_id=str(order.get("orderId")),
+            status=str(order.get("status") or order.get("currentStatus") or "PLACED"),
+            delivery_status=str(order.get("currentStatus") or "PLACED"),
+            message=note or order.get("statusMessage"),
+        )
 
     async def get_order_by_approval(
         self, approval_id: str, cart: RetailerCart | None = None

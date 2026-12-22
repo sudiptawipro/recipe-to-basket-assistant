@@ -56,12 +56,16 @@
     retailer_checkout: ["Place the order", "get_orders, then checkout"],
     retailer_get_order_status: ["Look up the order", "get_orders"],
     retailer_check_payment: ["Check the payment", "check_payment_status"],
+    retailer_note_open_orders: ["Note your open orders", "get_orders"],
+    retailer_find_app_order: ["Look for the order you placed in the app", "get_orders"],
     finish: ["Hand back the picks", null],
   };
   const APPROVAL_NAMES: Record<string, string> = {
     ingredients_confirmed: "the ingredients",
     cart_update_approved: "the cart update",
     order_approved: "the order",
+    handed_to_retailer_app: "finishing in the Swiggy app",
+    placed_in_retailer_app: "placing the order in the Swiggy app",
   };
 
   const $ = <T extends HTMLElement>(selector: string): T => document.querySelector<T>(selector)!;

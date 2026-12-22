@@ -12,6 +12,8 @@ type Cart = {
 type PaymentOption = { key: string; label: string; method: string; intent_app: string | null; qr: boolean; note: string | null };
 type PendingPayment = { paas_id: string; transaction_id: string | null; upi_intent_url: string | null; bridge_url: string | null; is_qr: boolean; poll_interval_seconds: number; max_poll_seconds: number };
 type Order = { order_id: string; status: string; retailer: string; delivery_status: string; payment?: PendingPayment | null; message?: string | null };
+type Handoff = { retailer: string; cart: Cart; handed_at: string; message: string };
+type HandoffCheck = { found: boolean; order: Order | null; message: string };
 type PaymentStatus = { order_id: string; status: string; terminal: boolean; message: string | null };
 type ProductChoice = { retailer_product_id: string; quantity: number; why: "agent" | "value" | "you" };
 
@@ -110,6 +112,7 @@ async function changeStep(stepIndex: number, target: "recipe" | "pantry" | "prod
   $<HTMLSelectElement>("#payment-method").replaceChildren();
   $<HTMLInputElement>("#order-approval").checked = false;
   $("#order-status").replaceChildren();
+  resetHandoff();
   if (target === "recipe") {
     unlockFrom(1);
     productGroups = []; selectedProducts.clear(); $("#product-area").hidden = true; $("#pantry-summary").hidden = true;
@@ -957,8 +960,87 @@ async function showOrderApproval(cart: Cart): Promise<void> {
         : "Checkout is simulated. No payment details are collected and no retailer order is placed.";
     } catch (error) { showError(note, error, "Could not load payment options."); }
   }
+  fillHandoffSummary(cart);
+  setPayWhere(payWhere());
   updateOrderApprovalButton();
 }
+
+// ---- Pay here, or finish in the Swiggy app. The app path sends no checkout at all: the
+// verified cart already sits in your Swiggy account, so you pay and place it there.
+let handedOff = false;
+
+function payWhere(): "here" | "app" {
+  return document.querySelector<HTMLInputElement>('input[name="pay-where"]:checked')?.value === "app" ? "app" : "here";
+}
+
+function setPayWhere(where: "here" | "app"): void {
+  $("#order-approval-panel").hidden = where !== "here";
+  $("#app-handoff-panel").hidden = where !== "app";
+  $("#after-handoff-note").hidden = !(where === "here" && handedOff);
+}
+
+function fillHandoffSummary(cart: Cart): void {
+  const target = $("#handoff-summary");
+  target.replaceChildren();
+  const rows: [string, string][] = [
+    ["Amount", money(cart.payable_amount)],
+    ["Items", String(cart.items.reduce((sum, item) => sum + item.quantity, 0))],
+    ["Deliver to", cart.address_label ?? "The address chosen in Swiggy"],
+  ];
+  for (const [label, value] of rows) target.append(el("dt", undefined, label), el("dd", undefined, value));
+  $("#handoff-intro").textContent = cart.live
+    ? "Your verified cart is already in your Swiggy account. Open the Swiggy app, check the cart, choose how to pay there and place the order."
+    : "Simulated: the mock retailer has no app, so you can try this path but no order will ever appear.";
+}
+
+function resetHandoff(): void {
+  handedOff = false;
+  const here = document.querySelector<HTMLInputElement>('input[name="pay-where"][value="here"]');
+  if (here) here.checked = true;
+  $<HTMLButtonElement>("#handoff").hidden = false;
+  $<HTMLButtonElement>("#handoff-check").hidden = true;
+  $("#handoff-status").replaceChildren();
+  setPayWhere("here");
+}
+
+for (const radio of Array.from(document.querySelectorAll<HTMLInputElement>('input[name="pay-where"]'))) {
+  radio.addEventListener("change", () => setPayWhere(payWhere()));
+}
+
+$<HTMLButtonElement>("#handoff").addEventListener("click", async () => {
+  const button = $<HTMLButtonElement>("#handoff");
+  const status = $("#handoff-status");
+  button.disabled = true; button.setAttribute("aria-busy", "true");
+  status.textContent = "Reading your Swiggy cart once more…";
+  try {
+    const result = await apiRequest<Handoff>(`/api/v1/sessions/${sessionId}/handoff`, { method: "POST" });
+    handedOff = true;
+    button.hidden = true;
+    $<HTMLButtonElement>("#handoff-check").hidden = false;
+    fillHandoffSummary(result.cart);
+    status.replaceChildren(paragraph(result.message), paragraph("When you've placed it, press Look for my order. It only reads your Swiggy orders."));
+  } catch (error) {
+    showError(status, error, "Could not hand the cart over.");
+    button.disabled = false;
+  } finally { button.removeAttribute("aria-busy"); }
+});
+
+$<HTMLButtonElement>("#handoff-check").addEventListener("click", async () => {
+  const button = $<HTMLButtonElement>("#handoff-check");
+  const status = $("#handoff-status");
+  button.disabled = true; button.setAttribute("aria-busy", "true");
+  try {
+    const result = await apiRequest<HandoffCheck>(`/api/v1/sessions/${sessionId}/handoff/check`, { method: "POST" });
+    if (result.found && result.order) {
+      showResult(status, `Swiggy order ${result.order.order_id} placed in the app`, `${result.order.message ? `${result.order.message} ` : ""}Track it in the Swiggy app. This app sent no checkout.`);
+      button.hidden = true;
+      lockStep(5); applyLock(5);
+    } else {
+      status.replaceChildren(paragraph(result.message));
+    }
+  } catch (error) { showError(status, error, "Could not look for the order."); }
+  finally { button.removeAttribute("aria-busy"); if (!button.hidden) button.disabled = false; }
+});
 
 function approvalRows(): [string, string][] {
   const address = $<HTMLTextAreaElement>("#address").value.trim();

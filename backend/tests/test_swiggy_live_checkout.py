@@ -334,3 +334,102 @@ def test_unknown_checkout_outcome_never_retries(
     assert second.status_code == 503  # still unknown: looked up again, never resent
     assert fake.names().count("checkout") == 1
     assert api_client.get("/api/v1/sessions/lost-2").json()["state"] == "ORDER_SUBMITTED"
+
+
+def test_finishing_in_the_swiggy_app_never_checks_out(
+    api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = LiveSwiggy()
+    early = api_client.post("/api/v1/sessions/app-1/handoff")
+    assert early.status_code == 404
+    verified = _to_verified_cart(api_client, fake, monkeypatch, "app-1")
+
+    handed = api_client.post("/api/v1/sessions/app-1/handoff")
+    assert handed.status_code == 200, handed.text
+    assert handed.json()["cart"]["cart_version"] == verified["cart_version"]
+    assert "places nothing" in handed.json()["message"]
+    assert fake.names().count("get_orders") == 1  # notes the open orders, read-only
+
+    nothing = api_client.post("/api/v1/sessions/app-1/handoff/check")
+    assert nothing.status_code == 200
+    assert nothing.json()["found"] is False
+
+    # You place it in the Swiggy app; Swiggy shows a new active order with the same total.
+    fake.orders.append({"orderId": "app-order-5", "totalAmount": "₹195", "status": "PLACED"})
+    found = api_client.post("/api/v1/sessions/app-1/handoff/check")
+    assert found.status_code == 200, found.text
+    assert found.json()["found"] is True
+    assert found.json()["order"]["order_id"] == "app-order-5"
+    session = api_client.get("/api/v1/sessions/app-1").json()
+    assert session["state"] == "ORDER_CONFIRMED"
+
+    again = api_client.post("/api/v1/sessions/app-1/order/approve", json=_approval(verified, "cod"))
+    assert again.json()["order_id"] == "app-order-5"
+    assert "checkout" not in fake.names()
+    assert "update_cart" in fake.names() and fake.names().count("update_cart") == 1
+
+
+def test_paying_here_after_a_handoff_stops_when_the_app_order_exists(
+    api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = LiveSwiggy()
+    verified = _to_verified_cart(api_client, fake, monkeypatch, "app-2")
+    assert api_client.post("/api/v1/sessions/app-2/handoff").status_code == 200
+    fake.orders.append({"orderId": "app-order-6", "totalAmount": "₹195"})
+
+    order = api_client.post("/api/v1/sessions/app-2/order/approve", json=_approval(verified, "cod"))
+    assert order.status_code == 409
+    assert "already placed this order in the Swiggy app" in order.json()["detail"]
+    assert "checkout" not in fake.names()
+    assert api_client.get("/api/v1/sessions/app-2").json()["state"] == "ORDER_CONFIRMED"
+
+
+def test_paying_here_after_a_handoff_still_works_when_nothing_was_ordered(
+    api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = LiveSwiggy()
+    verified = _to_verified_cart(api_client, fake, monkeypatch, "app-3")
+    assert api_client.post("/api/v1/sessions/app-3/handoff").status_code == 200
+    order = api_client.post("/api/v1/sessions/app-3/order/approve", json=_approval(verified, "cod"))
+    assert order.status_code == 200, order.text
+    assert order.json()["order_id"] == "order-77"
+    assert fake.names().count("checkout") == 1
+
+
+def test_an_app_order_with_another_total_is_shown_with_a_note(
+    api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = LiveSwiggy()
+    _to_verified_cart(api_client, fake, monkeypatch, "app-4")
+    assert api_client.post("/api/v1/sessions/app-4/handoff").status_code == 200
+    fake.orders.append({"orderId": "app-order-7", "totalAmount": "₹230"})
+    found = api_client.post("/api/v1/sessions/app-4/handoff/check").json()
+    assert found["found"] is True
+    assert found["order"]["order_id"] == "app-order-7"
+    assert "not the ₹195" in found["order"]["message"]
+
+
+def test_a_cart_changed_in_the_app_before_the_handoff_needs_a_new_review(
+    api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = LiveSwiggy()
+    _to_verified_cart(api_client, fake, monkeypatch, "app-5")
+    fake.items[0]["quantity"] = 3
+    handed = api_client.post("/api/v1/sessions/app-5/handoff")
+    assert handed.status_code == 409
+    assert api_client.get("/api/v1/sessions/app-5").json()["state"] == "CART_UPDATED"
+    check = api_client.post("/api/v1/sessions/app-5/handoff/check")
+    assert check.status_code == 409
+
+
+def test_going_back_after_the_app_order_is_refused(
+    api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = LiveSwiggy()
+    _to_verified_cart(api_client, fake, monkeypatch, "app-6")
+    assert api_client.post("/api/v1/sessions/app-6/handoff").status_code == 200
+    fake.orders.append({"orderId": "app-order-8", "totalAmount": "₹195"})
+    back = api_client.post("/api/v1/sessions/app-6/rewind", json={"to": "products"})
+    assert back.status_code == 409
+    assert "already placed this order in the Swiggy app" in back.json()["detail"]
+    assert api_client.get("/api/v1/sessions/app-6").json()["state"] == "ORDER_CONFIRMED"

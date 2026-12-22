@@ -160,8 +160,24 @@
       </section>
 
       <section class="card" id="order-card" hidden>
-        <div class="step-head"><span class="step-num">6</span><h2>Approve the order</h2></div>
+        <div class="step-head"><span class="step-num">6</span><h2>Place the order</h2></div>
+        <fieldset class="pay-where" id="pay-where">
+          <legend>Where do you want to pay?</legend>
+          <label class="pay-choice"><input type="radio" name="pay-where" value="here" checked />
+            <span><strong>Pay here</strong><span class="meta">Pick one of the payment methods Swiggy offers; UPI opens Swiggy's own page.</span></span></label>
+          <label class="pay-choice"><input type="radio" name="pay-where" value="app" />
+            <span><strong>Finish in the Swiggy app</strong><span class="meta">Your Swiggy cart already holds these items. You pay and place the order there; this app places nothing.</span></span></label>
+        </fieldset>
+        <div id="app-handoff-panel" class="gate" hidden>
+          <p id="handoff-intro">Your verified cart is already in your Swiggy account. Open the Swiggy app, check the cart, choose how to pay there and place the order.</p>
+          <dl id="handoff-summary" class="approval-summary" aria-label="The cart in your Swiggy app"></dl>
+          <button id="handoff" type="button">I'll finish in the Swiggy app</button>
+          <button id="handoff-check" class="secondary wide keep-live" type="button" hidden>Look for my order</button>
+          <p class="meta" id="handoff-note">If you change the cart in the app, the total may differ; this panel still looks for the new order and says so.</p>
+          <p id="handoff-status" role="status"></p>
+        </div>
         <div id="order-approval-panel" class="gate">
+          <p id="after-handoff-note" class="warning" hidden>You chose the Swiggy app first. If you already ordered there, don't pay here: before any payment this app looks at your Swiggy orders and stops if it finds that order.</p>
           <p id="real-order-banner" class="real-banner" hidden>This is a real Swiggy order. Your money is charged and the shop starts packing.</p>
           <label for="address">Delivery address for this approval</label>
           <textarea id="address" placeholder="Flat, building, street, area, city"></textarea>
