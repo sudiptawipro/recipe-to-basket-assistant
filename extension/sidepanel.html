@@ -89,24 +89,15 @@
       </section>
 
       <section class="card" id="pantry-card" hidden>
-        <div class="step-head"><span class="step-num">3</span><h2>What's in your pantry?</h2></div>
-        <p class="step-hint">Add only ingredients from this recipe that you already have.</p>
-        <form id="pantry-form">
-          <label for="pantry-name">Recipe ingredient</label>
-          <select id="pantry-name" required><option value="">Choose an ingredient</option></select>
-          <div class="inline-fields">
-            <div><label for="pantry-quantity">Quantity</label><input id="pantry-quantity" type="number" min="0" step="any" required /></div>
-            <div>
-              <label for="pantry-unit">Unit</label>
-              <select id="pantry-unit"><option value="ml">ml</option><option value="l">l</option><option value="g">g</option><option value="kg">kg</option><option value="tsp">tsp</option><option value="tbsp">tbsp</option><option value="piece">piece</option><option value="clove">clove</option></select>
-            </div>
-          </div>
-          <button type="submit" class="secondary wide">Add to pantry</button>
-        </form>
-        <div id="pantry-items"></div>
+        <div class="step-head"><span class="step-num">3</span><h2>What do you have today?</h2></div>
+        <p class="step-hint">Nothing comes off your list unless you say so here. Things you usually keep are marked, but you still confirm them for this recipe, because a pantry changes day to day.</p>
+        <button id="have-staples" class="secondary" type="button" hidden>I have my usual staples</button>
+        <div id="pantry-list" class="pantry-list" role="list"></div>
+        <label class="check"><input id="remember-staples" type="checkbox" checked /> Remember what I have as usual staples (names only, no amounts)</label>
         <button id="check-pantry" type="button">Check what I need</button>
         <button id="check-none" class="secondary wide" type="button">I have none of these</button>
         <p id="pantry-results" role="status"></p>
+        <details id="staples-manage" class="staples-manage keep-live" hidden><summary>Your usual staples</summary><div id="staple-list"></div></details>
       </section>
 
       <section class="card" id="shopping-card" hidden>

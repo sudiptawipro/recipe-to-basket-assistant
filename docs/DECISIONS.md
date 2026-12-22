@@ -16,6 +16,7 @@ This document records decisions so product intent does not get lost during imple
 | D-010 | Use MCP client adapters for retailer integrations where official access is authorised. | Provides a standard integration boundary without coupling domain logic to retailer schemas. | Proposed / validate current docs |
 | D-011 | Ask for confirmation before cart mutation and separate fresh approval before checkout. | Cart changes affect an external account; ordering is a consequential financial action. | Accepted |
 | D-012 | Do not scrape logged-in retailer pages or store retailer passwords/OTP/payment data. | Security, privacy and reliability. | Accepted |
+| D-013 | The pantry keeps names of usual staples only; each recipe asks what you have today, and only those answers are subtracted (stored on the session). | A pantry changes daily, so saved quantities go stale and would silently drop items from the basket. | Accepted (Dec 22) |
 
 ## Open decisions to resolve during implementation
 

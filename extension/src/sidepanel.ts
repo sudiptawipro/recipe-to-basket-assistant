@@ -365,49 +365,86 @@ $<HTMLButtonElement>("#confirm").addEventListener("click", async () => {
   } catch (error) { done(); showError(message, error, "Could not reach the local API."); }
 });
 
-// ---- Step 3: pantry
-function unitSelect(value: string | null): HTMLSelectElement {
-  const select = el("select");
-  for (const unit of ["ml", "l", "g", "kg", "tsp", "tbsp", "piece", "clove"]) { const option = el("option", undefined, unit); option.value = unit; select.append(option); }
-  if (value && !Array.from(select.options).some((option) => option.value === value)) { const option = el("option", undefined, value); option.value = value; select.append(option); }
-  if (value) select.value = value;
-  return select;
+// ---- Step 3: pantry. Saved staples are names only; today's answers are what count.
+type Staple = { id: number; name: string; quantity: string | null; unit: string | null; last_confirmed: string | null };
+type Answer = "buy" | "some" | "enough";
+let staples: Staple[] = [];
+const answers = new Map<number, { answer: Answer; quantity: string }>();
+
+function ago(iso: string | null): string {
+  if (!iso) return "";
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
 }
 
 async function refreshPantry(): Promise<void> {
-  const target = $("#pantry-items");
-  target.replaceChildren();
-  const items = await apiRequest<PantryItem[]>("/api/v1/pantry");
-  const recipeNames = new Set(recipeIngredients.map((ingredient) => ingredient.name.trim().toLocaleLowerCase()));
-  const relevantItems = items.filter((item) => recipeNames.has(item.name.trim().toLocaleLowerCase()));
-  for (const item of relevantItems) {
-    const row = el("div", "pantry-row");
-    const name = el("input"); name.value = item.name; name.setAttribute("aria-label", "Pantry ingredient");
-    const quantity = el("input"); quantity.type = "number"; quantity.min = "0"; quantity.step = "any"; quantity.value = item.quantity; quantity.setAttribute("aria-label", "Pantry quantity");
-    const unit = unitSelect(item.unit); unit.setAttribute("aria-label", "Pantry unit");
-    const save = el("button", "secondary", "Save"); save.type = "button";
-    save.addEventListener("click", async () => {
-      try { await apiRequest(`/api/v1/pantry/${item.id}`, { ...jsonBody({ name: name.value, quantity: quantity.value, unit: unit.value }), method: "PUT" }); await refreshPantry(); }
-      catch (error) { showError($("#pantry-results"), error, "Could not update pantry."); }
-    });
-    const remove = el("button", "secondary", "Remove"); remove.type = "button";
-    remove.addEventListener("click", async () => {
-      try { await apiRequest(`/api/v1/pantry/${item.id}`, { method: "DELETE" }); await refreshPantry(); }
-      catch (error) { showError($("#pantry-results"), error, "Could not remove pantry item."); }
-    });
-    const actions = el("div", "actions"); actions.append(save, remove);
-    row.append(name, quantity, unit, actions); target.append(row);
-  }
-  if (relevantItems.length === 0) target.append(paragraph("No matching items saved yet. Add what you have, or choose “I have none of these”.", "empty"));
+  try { staples = await apiRequest<Staple[]>("/api/v1/pantry"); } catch { staples = []; }
+  const known = new Map(staples.map((item) => [item.name.trim().toLocaleLowerCase(), item]));
+  const list = $("#pantry-list"); list.replaceChildren();
+  let usual = 0;
+  recipeIngredients.forEach((ingredient, index) => {
+    const staple = known.get(ingredient.name.trim().toLocaleLowerCase());
+    if (staple) usual++;
+    const state = answers.get(index) ?? { answer: "buy" as Answer, quantity: "" };
+    answers.set(index, state);
+    const row = el("div", "pantry-item"); row.setAttribute("role", "listitem");
+    if (staple) row.classList.add("usual");
+    const text = el("div", "pantry-text");
+    text.append(el("strong", undefined, ingredient.name));
+    const amount = ingredient.quantity === null || ingredient.quantity === undefined ? "amount not given" : `recipe needs ${plain(ingredient.quantity)} ${ingredient.unit ?? ""}`.trim();
+    text.append(el("small", undefined, staple ? `${amount} · usually have, last said ${ago(staple.last_confirmed)}` : amount));
+    const choice = el("div", "segmented"); choice.setAttribute("role", "radiogroup"); choice.setAttribute("aria-label", `Do you have ${ingredient.name}?`);
+    const some = el("div", "some-amount");
+    const qty = el("input"); qty.type = "number"; qty.min = "0"; qty.step = "any"; qty.value = state.quantity; qty.placeholder = "how much"; qty.setAttribute("aria-label", `How much ${ingredient.name} you have`);
+    qty.addEventListener("input", () => { state.quantity = qty.value; });
+    some.append(qty, el("span", undefined, ingredient.unit ?? ""));
+    const options: [Answer, string][] = [["buy", "Buy"], ["some", "Some"], ["enough", "Have enough"]];
+    const buttons: HTMLButtonElement[] = [];
+    const paint = (): void => {
+      buttons.forEach((b) => { const on = b.dataset.answer === state.answer; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
+      some.hidden = state.answer !== "some";
+      row.dataset.answer = state.answer;
+    };
+    for (const [value, label] of options) {
+      if (value === "some" && (ingredient.quantity === null || ingredient.quantity === undefined)) continue;
+      const button = el("button", "seg", label); button.type = "button"; button.dataset.answer = value; button.setAttribute("role", "radio");
+      button.addEventListener("click", () => { state.answer = value; paint(); if (value === "some") qty.focus(); });
+      buttons.push(button); choice.append(button);
+    }
+    paint();
+    row.append(ingredientIcon(ingredient.name, 24), text, choice, some);
+    list.append(row);
+  });
+  $("#have-staples").hidden = usual === 0;
+  $("#have-staples").textContent = `I have my ${usual} usual staple${usual === 1 ? "" : "s"}`;
+  renderStaples();
 }
+
+function renderStaples(): void {
+  const manage = $("#staples-manage");
+  const target = $("#staple-list"); target.replaceChildren();
+  manage.hidden = staples.length === 0;
+  for (const staple of staples) {
+    const row = el("div", "staple-row");
+    row.append(ingredientIcon(staple.name, 18), el("span", undefined, staple.name), el("small", undefined, ago(staple.last_confirmed)));
+    const forget = el("button", "link-button", "Forget"); forget.type = "button";
+    forget.addEventListener("click", async () => {
+      try { await apiRequest(`/api/v1/pantry/${staple.id}`, { method: "DELETE" }); await refreshPantry(); }
+      catch (error) { showError($("#pantry-results"), error, "Could not forget that staple."); }
+    });
+    row.append(forget); target.append(row);
+  }
+}
+
+$<HTMLButtonElement>("#have-staples").addEventListener("click", () => {
+  const known = new Set(staples.map((item) => item.name.trim().toLocaleLowerCase()));
+  recipeIngredients.forEach((ingredient, index) => { if (known.has(ingredient.name.trim().toLocaleLowerCase())) answers.set(index, { answer: "enough", quantity: "" }); });
+  void refreshPantry();
+});
 
 function populateRecipeIngredientChoices(ingredients: Ingredient[]): void {
   recipeIngredients = ingredients;
-  const select = $<HTMLSelectElement>("#pantry-name");
-  select.replaceChildren();
-  const prompt = el("option", undefined, "Choose an ingredient"); prompt.value = ""; select.append(prompt);
-  for (const [index, ingredient] of ingredients.entries()) { const option = el("option", undefined, ingredient.name); option.value = String(index); select.append(option); }
-  select.value = "";
+  answers.clear();
 }
 
 let toBuyCount = 0;
@@ -423,41 +460,31 @@ function showPantrySummary(items: Missing[]): void {
   details.append(el("summary", undefined, "See every ingredient"));
   const list = el("div", "ingredient-status-list");
   for (const item of items) {
-    const isCovered = !item.uncertain && Number(item.missing_quantity ?? 0) <= 0;
+    const isCovered = (item as Missing & { enough?: boolean }).enough || (!item.uncertain && Number(item.missing_quantity ?? 0) <= 0);
     const row = el("div", `ingredient-status ${item.uncertain ? "needs-review" : isCovered ? "covered" : "to-buy"}`);
     const name = el("strong"); name.append(ingredientIcon(item.name, 16), document.createTextNode(` ${item.name}`));
-    const amount = el("span", undefined, item.uncertain ? "No amount, not searched" : isCovered ? "In your pantry" : `Need ${plain(item.missing_quantity ?? 0)} ${item.unit ?? ""}`.trim());
+    const amount = el("span", undefined, (item as Missing & { enough?: boolean }).enough ? "You have enough" : item.uncertain ? "No amount, not searched" : isCovered ? "In your pantry" : `Need ${plain(item.missing_quantity ?? 0)} ${item.unit ?? ""}`.trim());
     row.append(name, amount); list.append(row);
   }
   details.append(list);
   target.append(heading, details); target.hidden = false;
 }
 
-$<HTMLFormElement>("#pantry-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const ingredient = recipeIngredients[Number($<HTMLSelectElement>("#pantry-name").value)];
-  if (!ingredient) return;
-  try {
-    await apiRequest("/api/v1/pantry", jsonBody({ name: ingredient.name, quantity: $<HTMLInputElement>("#pantry-quantity").value, unit: $<HTMLSelectElement>("#pantry-unit").value }));
-    $<HTMLFormElement>("#pantry-form").reset();
-    await refreshPantry();
-  } catch (error) { showError($("#pantry-results"), error, "Could not add pantry item."); }
-});
-
-$<HTMLSelectElement>("#pantry-name").addEventListener("change", (event) => {
-  const select = event.currentTarget as HTMLSelectElement;
-  const ingredient = recipeIngredients[Number(select.value)];
-  if (!select.value || !ingredient) return;
-  const unit = $<HTMLSelectElement>("#pantry-unit");
-  if (ingredient.unit && Array.from(unit.options).some((option) => option.value === ingredient.unit)) unit.value = ingredient.unit;
-});
-
 async function checkPantry(assumeNone: boolean, button: HTMLButtonElement): Promise<void> {
   const pantryTarget = $("#pantry-results");
-  pantryTarget.textContent = "Checking recipe ingredients…";
+  const have: { name: string; quantity: string | null; unit: string | null }[] = [];
+  for (const [index, state] of answers) {
+    const ingredient = recipeIngredients[index];
+    if (!ingredient || state.answer === "buy") continue;
+    if (state.answer === "some") {
+      if (!state.quantity || Number(state.quantity) <= 0) continue;
+      have.push({ name: ingredient.name, quantity: state.quantity, unit: ingredient.unit });
+    } else have.push({ name: ingredient.name, quantity: null, unit: ingredient.unit });
+  }
+  pantryTarget.textContent = "Working out what to buy…";
   const done = markBusy(button);
   try {
-    const missing = await apiRequest<Missing[]>(`/api/v1/sessions/${sessionId}/pantry/check`, jsonBody({ assume_none: assumeNone }));
+    const missing = await apiRequest<Missing[]>(`/api/v1/sessions/${sessionId}/pantry/check`, jsonBody({ assume_none: assumeNone, have: assumeNone ? [] : have, remember: $<HTMLInputElement>("#remember-staples").checked }));
     done();
     pantryTarget.textContent = "";
     showPantrySummary(missing);

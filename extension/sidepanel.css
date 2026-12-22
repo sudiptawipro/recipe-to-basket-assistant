@@ -452,3 +452,28 @@ body.wide .dish-image { width: 140px; height: 140px; }
   .ing-row .ing-note, .ing-head span:nth-child(5) { display: none; }
   .cmp-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 64px; }
 }
+
+/* Pantry: one row per recipe ingredient, answered for today */
+#have-staples { margin: 0 0 10px; }
+.pantry-list { display: flex; flex-direction: column; gap: 6px; }
+.pantry-item { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.pantry-item.usual { border-left: 3px solid var(--accent); }
+.pantry-item[data-answer="enough"] { background: var(--good-soft); border-color: transparent; }
+.pantry-item[data-answer="some"] { background: var(--soft); border-color: transparent; }
+.pantry-text { display: flex; flex-direction: column; min-width: 0; }
+.pantry-text strong { font-weight: 600; font-size: 14.5px; text-transform: capitalize; }
+.pantry-text small { color: var(--muted); font-size: 12px; }
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: var(--panel); }
+button.seg { width: auto; min-height: 28px; margin: 0; padding: 3px 10px; border-radius: 0; background: none; box-shadow: none; color: var(--muted); font-size: 12.5px; font-weight: 500; }
+button.seg + button.seg { border-left: 1px solid var(--line); }
+button.seg.on { background: var(--card); color: var(--primary); font-weight: 700; }
+.pantry-item[data-answer="enough"] button.seg.on { color: var(--good); }
+button.seg:hover:not(:disabled) { filter: none; color: var(--text); }
+.some-amount { grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.some-amount input[type="number"] { width: 110px; min-height: 34px; padding: 5px 8px; background: var(--card); }
+.staples-manage { margin-top: 14px; font-size: 13px; }
+.staples-manage summary { color: var(--primary); font-weight: 600; cursor: pointer; }
+.staple-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 4px 0; }
+.staple-row .ing-icon { width: 20px; height: 20px; background: none; }
+.staple-row small { color: var(--muted); }
+@media (max-width: 420px) { .pantry-item { grid-template-columns: 28px minmax(0, 1fr); } .segmented { grid-column: 1 / -1; justify-self: start; } }

@@ -84,10 +84,48 @@ def test_missing_ingredients_route_uses_session_recipe(client: TestClient) -> No
             )
         )
         db.commit()
+    # A saved staple is never subtracted on its own: pantries change from day to day.
     client.post("/api/v1/pantry", json={"name": "water", "quantity": "200", "unit": "ml"})
     result = client.get("/api/v1/sessions/session-1/ingredients/missing")
     assert result.status_code == 200
-    assert result.json()[0]["missing_quantity"] == "300.000"
+    assert result.json()[0]["missing_quantity"] == "500"
+
+
+def test_pantry_check_uses_only_todays_answers_and_remembers_staples(client: TestClient) -> None:
+    from recipe_to_basket.persistence.models import ShoppingSessionRow
+
+    recipe = Recipe(
+        title="Soup",
+        servings=2,
+        ingredients=[
+            Ingredient(name="water", quantity=Decimal(500), unit="ml"),
+            Ingredient(name="salt", quantity=Decimal(1), unit="tsp"),
+            Ingredient(name="tomato", quantity=Decimal(3), unit="piece"),
+        ],
+        instructions=["Boil"],
+    )
+    with next(app.dependency_overrides[get_db]()) as db:
+        for sid in ("staples-1", "staples-2"):
+            db.add(
+                ShoppingSessionRow(
+                    id=sid, state="INGREDIENTS_CONFIRMED", recipe=recipe.model_dump(mode="json")
+                )
+            )
+        db.commit()
+    checked = client.post(
+        "/api/v1/sessions/staples-1/pantry/check",
+        json={"have": [{"name": "Water", "quantity": "200", "unit": "ml"}, {"name": "salt"}]},
+    )
+    by_name = {item["name"]: item for item in checked.json()}
+    assert by_name["water"]["missing_quantity"] == "300"
+    assert by_name["salt"]["enough"] is True and by_name["salt"]["missing_quantity"] == "0"
+    assert by_name["tomato"]["missing_quantity"] == "3"
+    staples = {item["name"]: item for item in client.get("/api/v1/pantry").json()}
+    assert set(staples) == {"water", "salt"}
+    assert staples["salt"]["quantity"] is None and staples["salt"]["last_confirmed"]
+    # The next recipe asks again: remembered names alone subtract nothing.
+    second = client.post("/api/v1/sessions/staples-2/pantry/check").json()
+    assert {item["name"]: item["missing_quantity"] for item in second}["water"] == "500"
 
 
 def test_session_can_be_edited_and_confirmed(

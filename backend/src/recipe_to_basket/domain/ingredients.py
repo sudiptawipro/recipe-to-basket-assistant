@@ -88,7 +88,8 @@ def scale_recipe(recipe: Recipe, servings: int) -> Recipe:
 
 class PantryItem(BaseModel):
     name: str = Field(min_length=1)
-    quantity: Decimal = Field(ge=0)
+    # None means "I have enough of this for the recipe".
+    quantity: Decimal | None = Field(default=None, ge=0)
     unit: str | None = None
 
 
@@ -99,6 +100,7 @@ class MissingIngredient(BaseModel):
     missing_quantity: Decimal | None
     unit: str | None
     uncertain: bool = False
+    enough: bool = False  # you said you have enough
 
 
 def calculate_missing(
@@ -112,7 +114,21 @@ def calculate_missing(
         need = normalise_ingredient(ingredient)
         available = Decimal(0)
         uncertain = need.quantity is None or need.unit is None
-        for stock in indexed.get(need.name, []):
+        stocks = indexed.get(need.name, [])
+        if any(stock.quantity is None for stock in stocks):
+            result.append(
+                MissingIngredient(
+                    name=need.name,
+                    required_quantity=need.quantity,
+                    pantry_quantity_used=need.quantity or Decimal(0),
+                    missing_quantity=Decimal(0) if need.quantity is not None else None,
+                    unit=need.unit,
+                    uncertain=False,
+                    enough=True,
+                )
+            )
+            continue
+        for stock in stocks:
             stock_unit = canonical_unit(stock.unit)
             if need.quantity is None or need.unit is None:
                 uncertain = True
