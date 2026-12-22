@@ -1,6 +1,7 @@
 import asyncio
 import ipaddress
 import json
+import re
 import socket
 from urllib.parse import urlsplit
 
@@ -105,15 +106,12 @@ def parse_jsonld_blocks(blocks: list[str], source_url: str | None) -> Recipe | N
                 steps.extend(
                     str(s["text"]) for s in step.get("itemListElement", []) if s.get("text")
                 )
-        yield_value = raw.get("recipeYield", 2)
-        try:
-            servings = int(str(yield_value).split()[0])
-        except ValueError:
-            servings = 2
+        page_servings = parse_yield(raw.get("recipeYield"))
         if steps:
             return Recipe(
                 title=str(raw.get("name", "Recipe")),
-                servings=servings,
+                servings=page_servings or 2,
+                page_servings=page_servings,
                 ingredients=ingredients,
                 instructions=steps,
                 source_url=source_url,
@@ -139,14 +137,9 @@ def parse_microdata_recipe(html: str, source_url: str) -> Recipe | None:
     ]
     title_node = soup.select_one('[itemprop~="name"]') or soup.find("h1")
     yield_node = soup.select_one('[itemprop~="recipeYield"]')
-    try:
-        servings = (
-            int((yield_node.get("content") or yield_node.get_text()).split()[0])
-            if yield_node
-            else 2
-        )
-    except ValueError:
-        servings = 2
+    page_servings = (
+        parse_yield(yield_node.get("content") or yield_node.get_text()) if yield_node else None
+    )
     title = (
         title_node.get("content") or title_node.get_text(" ", strip=True)
         if title_node
@@ -154,7 +147,8 @@ def parse_microdata_recipe(html: str, source_url: str) -> Recipe | None:
     )
     return Recipe(
         title=title,
-        servings=servings,
+        servings=page_servings or 2,
+        page_servings=page_servings,
         ingredients=ingredients,
         instructions=instructions,
         source_url=source_url,
@@ -192,3 +186,21 @@ async def extract_recipe(url: str, provider: RecipeProvider | None = None) -> Re
         active_provider.create_recipe(f"Extract this recipe faithfully: {text}", 2), timeout=20
     )
     return recipe.model_copy(update={"source_url": url})
+
+
+def parse_yield(value: object) -> int | None:
+    """How many a recipe serves, from schema.org recipeYield: 4, "4", "Serves 4", "4-6
+    servings" (the first number) or a list of those. None when there is no number."""
+    if isinstance(value, list):
+        for item in value:
+            found = parse_yield(item)
+            if found:
+                return found
+        return None
+    if value is None:
+        return None
+    match = re.search(r"\d+", str(value))
+    if not match:
+        return None
+    number = int(match.group())
+    return number if 1 <= number <= 100 else None

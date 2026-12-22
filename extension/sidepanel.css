@@ -527,3 +527,5 @@ button.seg:hover:not(:disabled) { filter: none; color: var(--text); }
 .pay-choice input { margin-top: 3px; }
 .pay-choice > span { display: grid; gap: 2px; }
 .pay-where.locked { opacity: 0.7; }
+
+.servings-note { margin-top: 4px; padding: 6px 10px; border-radius: var(--radius-control); background: var(--soft); color: var(--text); }

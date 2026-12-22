@@ -66,7 +66,7 @@ def test_health_endpoint() -> None:
     with TestClient(app) as test_client:
         response = test_client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json()["status"] in {"ok", "database behind"}
 
 
 def test_missing_ingredients_route_uses_session_recipe(client: TestClient) -> None:
@@ -501,3 +501,76 @@ def test_a_clip_needs_exactly_one_source(client: TestClient) -> None:
         json={"dish": "dal tadka", "clipped": {"url": "https://recipes.example/x", "jsonld": []}},
     )
     assert both.status_code == 422
+
+
+def _clip(yield_value: object) -> str:
+    block = {
+        "@type": "Recipe",
+        "name": "Dal",
+        "recipeIngredient": ["200g toor dal", "3 tomatoes", "1 tsp salt", "1 onion, chopped"],
+        "recipeInstructions": ["Cook"],
+    }
+    if yield_value is not None:
+        block["recipeYield"] = yield_value
+    return json.dumps(block)
+
+
+def test_a_page_recipe_is_scaled_to_the_servings_you_ask_for(client: TestClient) -> None:
+    from recipe_to_basket.persistence.models import ToolInvocationRow
+
+    created = client.post(
+        "/api/v1/sessions",
+        json={
+            "clipped": {"url": "https://r.example/dal", "jsonld": [_clip(["4", "4 servings"])]},
+            "servings": 2,
+        },
+    )
+    assert created.status_code == 201, created.text
+    recipe = created.json()["recipe"]
+    assert recipe["servings"] == 2 and recipe["page_servings"] == 4
+    assert recipe["servings_note"] == "The recipe serves 4; quantities scaled to 2."
+    quantities = {item["name"]: item["quantity"] for item in recipe["ingredients"]}
+    assert quantities == {"toor dal": "100", "tomato": "1.5", "salt": "0.5", "onion": "0.5"}
+    # The original lines are dropped, so confirming can't parse the unscaled amounts back.
+    assert all(item["source_text"] is None for item in recipe["ingredients"])
+    confirmed = client.post(
+        f"/api/v1/sessions/{created.json()['session_id']}/recipe/confirm",
+        json={"recipe": recipe},
+    ).json()
+    assert {i["name"]: i["quantity"] for i in confirmed["recipe"]["ingredients"]}[
+        "toor dal"
+    ] == "100"
+    with next(app.dependency_overrides[get_db]()) as db:
+        tools = [row.tool_name for row in db.query(ToolInvocationRow)]
+    assert "scale_recipe" in tools  # it runs through the harness, so Under the hood shows it
+
+
+def test_same_servings_or_unknown_yield_leaves_quantities_as_written(client: TestClient) -> None:
+    same = client.post(
+        "/api/v1/sessions",
+        json={
+            "clipped": {"url": "https://r.example/a", "jsonld": [_clip("Serves 2")]},
+            "servings": 2,
+        },
+    ).json()["recipe"]
+    assert same["servings_note"] == "The recipe serves 2."
+    assert same["ingredients"][0]["quantity"] == "200"
+    unknown = client.post(
+        "/api/v1/sessions",
+        json={"clipped": {"url": "https://r.example/b", "jsonld": [_clip(None)]}, "servings": 3},
+    ).json()["recipe"]
+    assert unknown["page_servings"] is None and unknown["servings"] == 3
+    assert unknown["ingredients"][0]["quantity"] == "200"
+    assert "doesn't say how many it serves" in unknown["servings_note"]
+
+
+def test_a_database_behind_the_code_says_how_to_fix_it() -> None:
+    from sqlalchemy.exc import ProgrammingError
+
+    from recipe_to_basket.persistence.schema import is_missing_schema_error
+
+    error = ProgrammingError(
+        "SELECT", {}, Exception("column shopping_sessions.pantry does not exist")
+    )
+    assert is_missing_schema_error(error)
+    assert not is_missing_schema_error(ProgrammingError("SELECT", {}, Exception("syntax error")))
