@@ -4,7 +4,7 @@ type Session = { session_id: string; state: string; recipe: Recipe };
 type Missing = { name: string; required_quantity: string | null; pantry_quantity_used: string; missing_quantity: string | null; unit: string | null; uncertain: boolean };
 type PantryItem = { id: number; name: string; quantity: string; unit: string | null };
 type Candidate = { retailer: string; retailer_product_id: string; retailer_variant_id?: string | null; ingredient_name: string; display_name: string; brand: string | null; pack_quantity: string; pack_unit: string; available: boolean; confidence: string; reason: string; unit_price: string; recommended_quantity?: number | null; estimated_total?: string | null };
-type ProductResults = { ingredient_name: string; missing_quantity: string; unit: string; candidates: Candidate[]; pick_product_id?: string | null; pick_quantity?: number | null; pick_reason?: string | null };
+type ProductResults = { ingredient_name: string; missing_quantity: string; unit: string; candidates: Candidate[]; pick_product_id?: string | null; pick_quantity?: number | null; pick_reason?: string | null; best_value_product_id?: string | null; best_value_note?: string | null; not_available?: boolean; hidden?: number; query?: string | null };
 type Cart = {
   retailer: string; items: { product: Candidate; quantity: number; line_total: string }[]; payable_amount: string; cart_version: string;
   live?: boolean; estimated?: boolean; bill_lines?: { label: string; value: string }[]; notices?: string[]; replaces?: string[]; address_id?: string | null; address_label?: string | null;
@@ -336,7 +336,7 @@ function renderProductGroup(): void {
   const group = document.createElement("fieldset");
   const legend = document.createElement("legend"); legend.textContent = `${item.ingredient_name} · need ${item.missing_quantity} ${item.unit}`; group.append(legend);
   if (item.candidates.length === 0) {
-    const unavailable = document.createElement("p"); unavailable.textContent = isLive() ? "Swiggy found no products for this ingredient here. You can skip it." : "No mock catalogue candidates found for this ingredient."; unavailable.className = "warning"; group.append(unavailable);
+    const unavailable = document.createElement("p"); const dropped = item.hidden ? ` ${item.hidden} result${item.hidden === 1 ? "" : "s"} did not match and ${item.hidden === 1 ? "was" : "were"} hidden.` : ""; unavailable.textContent = isLive() ? `Not available on Swiggy here.${dropped} You can skip it.` : `Not in the mock catalogue.${dropped}`; unavailable.className = "warning"; group.append(unavailable);
   }
   for (const candidate of item.candidates) {
     const label = document.createElement("label"); label.className = "candidate";
@@ -344,20 +344,25 @@ function renderProductGroup(): void {
     const saved = selectedProducts.get(activeProductIndex);
     radio.checked = saved?.retailer_product_id === candidate.retailer_product_id;
     const text = document.createTextNode(`${candidate.brand ? `${candidate.brand} ` : ""}${candidate.display_name} — ${candidate.pack_quantity} ${candidate.pack_unit} — ${money(candidate.unit_price)}`);
-    const detail = document.createElement("small"); detail.textContent = `${candidate.reason} · match confidence ${candidate.confidence}`;
+    const detail = document.createElement("small"); detail.textContent = candidate.reason;
     const quantityLabel = document.createElement("small"); quantityLabel.textContent = "Number of packs";
     const quantity = document.createElement("input"); quantity.type = "number"; quantity.min = "1"; quantity.max = "50"; quantity.value = saved?.retailer_product_id === candidate.retailer_product_id ? String(saved.quantity) : String(candidate.recommended_quantity ?? 1);
     if (candidate.estimated_total) detail.textContent += ` · suggested ${candidate.recommended_quantity} pack${candidate.recommended_quantity === 1 ? "" : "s"}, about ${money(candidate.estimated_total)} total`;
     radio.addEventListener("change", () => { selectedProducts.set(activeProductIndex, { retailer_product_id: candidate.retailer_product_id, quantity: Number(quantity.value) }); });
     quantity.addEventListener("input", () => { if (radio.checked) selectedProducts.set(activeProductIndex, { retailer_product_id: candidate.retailer_product_id, quantity: Number(quantity.value) }); });
+    const badges: HTMLElement[] = [];
     if (item.pick_product_id === candidate.retailer_product_id) {
       label.classList.add("picked");
       const pick = document.createElement("small"); pick.className = "agent-pick";
       pick.textContent = `Agent's pick: ${item.pick_reason ?? "best match"}`;
-      label.append(radio, text, pick, detail, quantityLabel, quantity);
-    } else {
-      label.append(radio, text, detail, quantityLabel, quantity);
+      badges.push(pick);
     }
+    if (item.best_value_product_id === candidate.retailer_product_id && item.best_value_note) {
+      const value = document.createElement("small"); value.className = "agent-pick";
+      value.textContent = `Best value: ${item.best_value_note}`;
+      badges.push(value);
+    }
+    label.append(radio, text, ...badges, detail, quantityLabel, quantity);
     group.append(label);
   }
   target.append(group);

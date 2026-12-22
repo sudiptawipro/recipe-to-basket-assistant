@@ -44,7 +44,7 @@ def test_extracts_recipe_microdata_without_model() -> None:
     assert recipe is not None
     assert recipe.title == "Simple soup"
     assert recipe.servings == 3
-    assert recipe.ingredients[0].name == "carrots"
+    assert recipe.ingredients[0].name == "carrot"
 
 
 def _resolve_to(monkeypatch, address: str) -> None:

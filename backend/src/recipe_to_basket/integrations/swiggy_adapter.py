@@ -31,6 +31,18 @@ def _decimal(value: object, default: str = "0") -> Decimal:
         return Decimal(default)
 
 
+def _image(record: dict) -> str | None:
+    """A product picture, when the result carries a plain https address for one."""
+    for key in ("imageUrl", "image_url", "image", "thumbnail"):
+        value = record.get(key)
+        if isinstance(value, str) and value.startswith("https://") and len(value) < 500:
+            return value
+    images = record.get("images")
+    if isinstance(images, list) and images and isinstance(images[0], str):
+        return images[0] if images[0].startswith("https://") and len(images[0]) < 500 else None
+    return None
+
+
 def parse_search_products(ingredient_name: str, data: dict) -> list[ProductCandidate]:
     """Map one search_products result to candidates, one per purchasable variation."""
     candidates = []
@@ -65,6 +77,7 @@ def parse_search_products(ingredient_name: str, data: dict) -> list[ProductCandi
                     unit_price=max(
                         _decimal(price.get("offerPrice", price.get("mrp", 0))), Decimal(0)
                     ),
+                    image_url=_image(variation) or _image(product),
                 )
             )
     return candidates

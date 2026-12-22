@@ -1,5 +1,4 @@
 import math
-import re
 from decimal import Decimal
 from enum import StrEnum
 
@@ -26,6 +25,7 @@ class ProductCandidate(BaseModel):
     unit_price: Decimal = Field(ge=0)
     recommended_quantity: int | None = Field(default=None, ge=1, le=50)
     estimated_total: Decimal | None = Field(default=None, ge=0)
+    image_url: str | None = None
 
 
 class CartSelection(BaseModel):
@@ -68,6 +68,14 @@ class IngredientProductResults(BaseModel):
     pick_product_id: str | None = None
     pick_quantity: int | None = None
     pick_reason: str | None = None
+    # Plain-code best value: the in-stock match that covers the amount for the least spend.
+    best_value_product_id: str | None = None
+    best_value_quantity: int | None = None
+    best_value_note: str | None = None
+    # True when the shop returned nothing whose name matches this ingredient.
+    not_available: bool = False
+    hidden: int = 0  # results dropped because their name did not match
+    query: str | None = None  # the search text used, when it differs from the name
 
 
 class PaymentOption(BaseModel):
@@ -115,14 +123,17 @@ def rank_product_candidates(
     required_unit: str,
     limit: int = 5,
 ) -> list[ProductCandidate]:
-    """Sort live or mock variants by match, availability, pack fit, and estimated spend."""
+    """Keep products whose name matches the ingredient, then sort by stock, match, pack fit
+    and spend. A product that does not match is dropped, never shown as an option."""
     from recipe_to_basket.domain.ingredients import convert
+    from recipe_to_basket.domain.matching import main_word, match_score
 
-    tokens = set(re.findall(r"[a-z0-9]+", ingredient_name.casefold()))
+    head = main_word(ingredient_name) or ingredient_name
     ranked: list[tuple[tuple[object, ...], ProductCandidate]] = []
     for candidate in candidates:
-        name_tokens = set(re.findall(r"[a-z0-9]+", candidate.display_name.casefold()))
-        overlap = len(tokens & name_tokens) / max(len(tokens), 1)
+        score = match_score(ingredient_name, f"{candidate.brand or ''} {candidate.display_name}")
+        if score == 0:
+            continue
         pack_in_required_unit = convert(candidate.pack_quantity, candidate.pack_unit, required_unit)
         compatible = pack_in_required_unit is not None and pack_in_required_unit > 0
         if compatible:
@@ -132,8 +143,42 @@ def rank_product_candidates(
         else:
             packs, excess, spend = 1, Decimal("Infinity"), candidate.unit_price
         updated = candidate.model_copy(
-            update={"recommended_quantity": packs, "estimated_total": spend}
+            update={
+                "recommended_quantity": packs,
+                "estimated_total": spend,
+                "confidence": score,
+                "reason": "Name matches the ingredient"
+                if score == 1
+                else f"Name matches {head}, a close fit",
+            }
         )
-        ranked.append(((not candidate.available, -overlap, not compatible, excess, spend), updated))
+        ranked.append(((not candidate.available, -score, not compatible, spend, excess), updated))
     ranked.sort(key=lambda row: row[0])
     return [candidate for _, candidate in ranked[:limit]]
+
+
+def best_value(
+    ranked: list[ProductCandidate], required_quantity: Decimal, required_unit: str
+) -> tuple[ProductCandidate, str] | None:
+    """The in-stock match that covers the amount for the least spend, and why, in words."""
+    from recipe_to_basket.domain.ingredients import convert
+
+    options = []
+    for candidate in ranked:
+        pack = convert(candidate.pack_quantity, candidate.pack_unit, required_unit)
+        if not candidate.available or pack is None or pack <= 0:
+            continue
+        packs = candidate.recommended_quantity or 1
+        options.append((candidate.unit_price * packs, pack * packs - required_quantity, candidate))
+    if not options:
+        return None
+    spend, _, choice = min(options, key=lambda row: (row[0], row[1]))
+    packs = choice.recommended_quantity or 1
+    size = f"{_plain(choice.pack_quantity)} {choice.pack_unit}"
+    need = f"{_plain(required_quantity)} {required_unit}"
+    return choice, f"{packs} x {size} covers {need} for Rs {_plain(spend)}, the lowest spend"
+
+
+def _plain(value: Decimal) -> str:
+    text = f"{value.normalize():f}"
+    return text

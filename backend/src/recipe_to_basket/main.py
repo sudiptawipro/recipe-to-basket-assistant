@@ -29,6 +29,7 @@ from recipe_to_basket.domain.ingredients import (
     canonical_unit,
     normalise_ingredient,
 )
+from recipe_to_basket.domain.matching import match_score, simpler_query
 from recipe_to_basket.domain.products import (
     CartSelection,
     IngredientProductResults,
@@ -39,6 +40,7 @@ from recipe_to_basket.domain.products import (
     Retailer,
     RetailerCart,
     RetailerCartItem,
+    best_value,
     rank_product_candidates,
 )
 from recipe_to_basket.domain.recipes import CreateSessionRequest, Recipe, RecipeSession
@@ -598,6 +600,56 @@ def _candidate_line(candidate: ProductCandidate) -> str:
     )
 
 
+def _finish_result(
+    name: str, item: dict, candidates: list[ProductCandidate], query: str | None = None
+) -> IngredientProductResults:
+    """Rank one ingredient's results, drop names that do not match and mark the best value."""
+    unique = list({c.retailer_product_id: c for c in candidates}.values())
+    ranked = rank_product_candidates(unique, name, item["missing_quantity"], item["unit"])
+    matching = sum(1 for c in unique if match_score(name, f"{c.brand or ''} {c.display_name}"))
+    value = best_value(ranked, item["missing_quantity"], item["unit"])
+    return IngredientProductResults(
+        ingredient_name=name,
+        missing_quantity=item["missing_quantity"],
+        unit=item["unit"],
+        candidates=ranked,
+        best_value_product_id=value[0].retailer_product_id if value else None,
+        best_value_quantity=value[0].recommended_quantity if value else None,
+        best_value_note=value[1] if value else None,
+        not_available=not ranked,
+        hidden=len(unique) - matching,
+        query=query,
+    )
+
+
+async def _retry_simpler(
+    harness: Harness,
+    state: WorkflowState,
+    wanted: dict[str, dict],
+    found: dict[str, dict[str, ProductCandidate]],
+    queries: dict[str, str],
+) -> None:
+    """One more search, with describing words dropped, for ingredients with no match."""
+    retry = []
+    for name, item in wanted.items():
+        matched = any(
+            match_score(name, f"{c.brand or ''} {c.display_name}") for c in found[name].values()
+        )
+        simpler = simpler_query(name)
+        if not matched and simpler and simpler != queries.get(name):
+            retry.append({**item, "query": simpler})
+    if not retry:
+        return
+    try:
+        output = await harness.call("retailer_search_products", {"items": retry}, state)
+    except ToolLimitError:
+        return
+    for group, asked in zip(output.results, retry, strict=False):
+        queries[group.ingredient_name] = asked["query"]
+        for candidate in group.candidates:
+            found[group.ingredient_name].setdefault(candidate.retailer_product_id, candidate)
+
+
 async def _search_with_agent(
     harness: Harness, session: ShoppingSessionRow, searchable: list[dict], planner
 ) -> list[IngredientProductResults]:
@@ -619,7 +671,9 @@ async def _search_with_agent(
             top = rank_product_candidates(
                 group.candidates, group.ingredient_name, group.missing_quantity, group.unit
             )
-            text = "; ".join(_candidate_line(candidate) for candidate in top) or "no products"
+            text = "; ".join(_candidate_line(candidate) for candidate in top) or (
+                "no product whose name matches; search again with a simpler or regional name"
+            )
             lines.append(f"{group.ingredient_name}: {text}")
         return "\n".join(lines)
 
@@ -678,22 +732,23 @@ async def _search_with_agent(
             summarise("retailer_search_products", filled)
         except ToolLimitError:
             pass  # the budget is spent; return what the agent found
+    queries: dict[str, str] = {}
+    await _retry_simpler(harness, state, wanted, found, queries)
     results = []
     for name, item in wanted.items():
         pick = picks.get(name)
-        results.append(
-            IngredientProductResults(
-                ingredient_name=name,
-                missing_quantity=item["missing_quantity"],
-                unit=item["unit"],
-                candidates=rank_product_candidates(
-                    list(found[name].values()), name, item["missing_quantity"], item["unit"]
-                ),
-                pick_product_id=pick.retailer_product_id if pick else None,
-                pick_quantity=pick.packs if pick else None,
-                pick_reason=pick.reason if pick else None,
+        result = _finish_result(name, item, list(found[name].values()), queries.get(name))
+        if pick and any(
+            c.retailer_product_id == pick.retailer_product_id for c in result.candidates
+        ):
+            result = result.model_copy(
+                update={
+                    "pick_product_id": pick.retailer_product_id,
+                    "pick_quantity": pick.packs,
+                    "pick_reason": pick.reason,
+                }
             )
-        )
+        results.append(result)
     return results
 
 
@@ -748,18 +803,20 @@ async def search_products(
         if planner is not None and searchable:
             results = await _search_with_agent(harness, session, searchable, planner)
         else:
-            found = await harness.call(
-                "retailer_search_products", {"items": searchable}, WorkflowState(session.state)
-            )
+            state = WorkflowState(session.state)
+            output = await harness.call("retailer_search_products", {"items": searchable}, state)
+            wanted = {item["ingredient_name"]: item for item in searchable}
+            found: dict[str, dict[str, ProductCandidate]] = {name: {} for name in wanted}
+            for group in output.results:
+                for candidate in group.candidates:
+                    found[group.ingredient_name].setdefault(
+                        candidate.retailer_product_id, candidate
+                    )
+            queries: dict[str, str] = {}
+            await _retry_simpler(harness, state, wanted, found, queries)
             results = [
-                item.model_copy(
-                    update={
-                        "candidates": rank_product_candidates(
-                            item.candidates, item.ingredient_name, item.missing_quantity, item.unit
-                        )
-                    }
-                )
-                for item in found.results
+                _finish_result(name, item, list(found[name].values()), queries.get(name))
+                for name, item in wanted.items()
             ]
     except SwiggyError as error:
         db.commit()  # keeps the SQLite audit row of the failed call
