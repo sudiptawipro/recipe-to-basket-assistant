@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Under the hood</title>
+    <link rel="icon" href="icons/icon-32.png" />
     <link rel="stylesheet" href="internals.css" />
   </head>
   <body>
@@ -28,12 +29,13 @@
       </div>
     </header>
 
-    <div class="legend" aria-label="Who does what">
-      <span class="who who-user">You</span>
-      <span class="who who-api">App backend: the route for your step</span>
-      <span class="who who-harness">Harness: checks every tool call</span>
-      <span class="who who-model">AI model: suggests, never acts</span>
-      <span class="who who-retailer">Swiggy: real shop calls</span>
+    <div class="legend" role="group" aria-label="Who does what. Press one to show only its steps.">
+      <button type="button" class="who who-user" data-lane="user" aria-pressed="false">You</button>
+      <button type="button" class="who who-api" data-lane="api" aria-pressed="false">App backend: the route for your step</button>
+      <button type="button" class="who who-harness" data-lane="harness" aria-pressed="false">Harness: checks every tool call</button>
+      <button type="button" class="who who-model" data-lane="model" aria-pressed="false">AI model: suggests, never acts</button>
+      <button type="button" class="who who-retailer" data-lane="retailer" aria-pressed="false">Swiggy: real shop calls</button>
+      <span id="filter-note" class="filter-note" hidden>Showing one actor. Press it again to show all.</span>
     </div>
 
     <main class="layout">

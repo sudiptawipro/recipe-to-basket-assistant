@@ -77,9 +77,15 @@ function applyLock(index: number): void {
     note.append(change, document.createTextNode(" · "));
   }
   const restart = el("button", "link-button", "Start a new basket"); restart.type = "button";
-  restart.addEventListener("click", () => { if (window.confirm("Start a new basket? This one stays as it is on Swiggy.")) window.location.reload(); });
+  restart.addEventListener("click", () => { if (window.confirm("Start a new basket? This one stays as it is on Swiggy.")) startNewBasket(); });
   note.append(restart);
   (card.querySelector(".step-head") ?? card.firstElementChild)?.after(note);
+}
+
+// A new basket starts the panel over; Under the hood clears too and keeps the old one listed.
+function startNewBasket(): void {
+  try { const channel = new BroadcastChannel("r2b"); channel.postMessage({ type: "new-basket" }); channel.close(); } catch { /* older browsers */ }
+  window.location.reload();
 }
 
 // Steps you can reopen, and what the server resets. The order can't be reopened once sent.
