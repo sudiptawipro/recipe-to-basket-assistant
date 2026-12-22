@@ -175,11 +175,7 @@ class SwiggyInstamartAdapter:
         for gone in updated.get("removedOutOfStockItems", []) or []:
             name = gone.get("itemName", "An item") if isinstance(gone, dict) else str(gone)
             notices.append(f"{name} was out of stock and removed.")
-        for capped in updated.get("reducedQuantityItems", []) or []:
-            notices.append(
-                f"{capped.get('itemName', 'An item')}: {capped.get('requestedQuantity')} asked,"
-                f" {capped.get('cappedQuantity')} allowed. {capped.get('reason') or ''}".strip()
-            )
+        # A reduced quantity shows on its own line in the cart, as that item's note.
         return self._map_cart(live, extra_notices=notices, fallback_items=items)
 
     async def get_cart(
@@ -198,6 +194,8 @@ class SwiggyInstamartAdapter:
         fallback_items: list[RetailerCartItem] | None = None,
     ) -> RetailerCart:
         known = {item.product.retailer_variant_id: item.product for item in (fallback_items or [])}
+        asked = {item.product.retailer_variant_id: item.quantity for item in (fallback_items or [])}
+        earlier = {item.product.retailer_variant_id: item.note for item in (fallback_items or [])}
         items = []
         for line in live.get("items", []) or []:
             spin_id, sku_id = line.get("spinId"), line.get("skuId")
@@ -206,6 +204,7 @@ class SwiggyInstamartAdapter:
             quantity = max(1, min(50, int(line.get("quantity") or 1)))
             price = _decimal(line.get("discountedFinalPrice", line.get("mrp", 0)))
             base = known.get(spin_id)
+            available = bool(line.get("isInStockAndAvailable", True))
             product = ProductCandidate(
                 retailer=self.retailer,
                 retailer_product_id=sku_id,
@@ -215,36 +214,30 @@ class SwiggyInstamartAdapter:
                 brand=base.brand if base else None,
                 pack_quantity=base.pack_quantity if base else Decimal(1),
                 pack_unit=base.pack_unit if base else str(line.get("itemVariant") or "pack"),
-                available=bool(line.get("isInStockAndAvailable", True)),
+                available=available,
                 confidence=Decimal(1),
                 reason="In your Swiggy cart",
                 unit_price=max(price, Decimal(0)),
             )
+            # A note from the update (such as a reduced quantity) stays on later read-backs.
+            note = _line_note(line, quantity, asked.get(spin_id), available) or earlier.get(spin_id)
             items.append(
-                RetailerCartItem(product=product, quantity=quantity, line_total=price * quantity)
+                RetailerCartItem(
+                    product=product, quantity=quantity, line_total=price * quantity, note=note
+                )
             )
         breakdown = live.get("billBreakdown") or {}
         to_pay = breakdown.get("toPay") or {}
         payable = _money(to_pay.get("value")) or _money(live.get("cartTotalAmount")) or Decimal(0)
+        # Swiggy's own lines up to its total; the total itself is shown once, as To pay.
         bill_lines = [
             BillLine(label=str(row.get("label", "")), value=str(row.get("value", "")))
             for row in breakdown.get("lineItems", []) or []
             if isinstance(row, dict)
         ]
-        if to_pay:
-            bill_lines.append(
-                BillLine(
-                    label=str(to_pay.get("label", "To pay")), value=str(to_pay.get("value", ""))
-                )
-            )
         notices = list(extra_notices or [])
         for line in live.get("unserviceableItems", []) or []:
             notices.append(f"{line.get('itemName', 'An item')} can't be delivered to this address.")
-        for line in live.get("items", []) or []:
-            if line.get("isInStockAndAvailable") is False:
-                notices.append(f"{line.get('itemName', 'An item')} is out of stock.")
-            if line.get("maxQuantityMessage"):
-                notices.append(str(line["maxQuantityMessage"]))
         for key in ("addressWarning",):
             if live.get(key):
                 notices.append(str(live[key]))
@@ -252,9 +245,12 @@ class SwiggyInstamartAdapter:
         if warning.get("message"):
             notices.append(str(warning["message"]))
         details = live.get("selectedAddressDetails") or {}
-        address_id = live.get("selectedAddress") or details.get("id") or self.address_id
-        if self.address_id and address_id and address_id != self.address_id:
-            notices.append("Swiggy's cart uses a different address than the one you chose.")
+        selected = live.get("selectedAddress")
+        if isinstance(selected, dict):
+            selected = selected.get("id") or selected.get("addressId")
+        cart_ids = {str(x) for x in (selected, details.get("id")) if x not in (None, "")}
+        address_id = (str(selected) if selected else None) or details.get("id") or self.address_id
+        mismatch = bool(self.address_id and cart_ids and str(self.address_id) not in cart_ids)
         label = ", ".join(
             str(part)
             for part in (details.get("name"), details.get("address"), details.get("area"))
@@ -269,9 +265,10 @@ class SwiggyInstamartAdapter:
             cart_version=_version(live.get("cartId"), address_id, _live_key(live), str(payable)),
             live=True,
             bill_lines=bill_lines,
-            notices=notices,
+            notices=_unique(notices),
             address_id=address_id,
             address_label=label or None,
+            address_mismatch=mismatch,
         )
 
     # ---- payment and checkout --------------------------------------------------------------
@@ -463,6 +460,37 @@ class SwiggyInstamartAdapter:
                 }
             )
         return status
+
+
+def _unique(notices: list[str]) -> list[str]:
+    """Drop repeats, including ones that differ only in the apostrophe Swiggy used."""
+    seen: set[str] = set()
+    out = []
+    for notice in notices:
+        key = notice.replace("\u2019", "'").strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(notice.replace("\u2019", "'"))
+    return out
+
+
+def _line_note(line: dict, quantity: int, asked: int | None, available: bool) -> str | None:
+    """Swiggy's per-line messages in plain words, only when they change this order.
+
+    Swiggy attaches a stock or per-order limit message to many lines even when the
+    quantity is well inside it; those are dropped.
+    """
+    if not available:
+        return "Out of stock on Swiggy right now; it won't be in the order."
+    message = str(line.get("maxQuantityMessage") or "")
+    limit = re.search(r"\d+", message)
+    if asked and quantity < asked:
+        return (
+            f"You picked {asked}; Swiggy could add only {quantity}, so the cart holds {quantity}."
+        )
+    if limit and quantity >= int(limit.group()):
+        return f"Swiggy allows at most {limit.group()} of this per order."
+    return None
 
 
 def _money(value: object) -> Decimal | None:

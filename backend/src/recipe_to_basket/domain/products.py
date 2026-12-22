@@ -37,6 +37,8 @@ class RetailerCartItem(BaseModel):
     product: ProductCandidate
     quantity: int = Field(ge=1, le=50)
     line_total: Decimal
+    # A plain-words note from the retailer about this one line, such as a stock limit.
+    note: str | None = None
 
 
 class BillLine(BaseModel):
@@ -57,6 +59,8 @@ class RetailerCart(BaseModel):
     replaces: list[str] = Field(default_factory=list)  # items in the live cart that would go
     address_id: str | None = None
     address_label: str | None = None
+    # The live cart is set to another delivery address than the one you chose here.
+    address_mismatch: bool = False
 
 
 class IngredientProductResults(BaseModel):

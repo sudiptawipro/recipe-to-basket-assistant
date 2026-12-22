@@ -237,7 +237,6 @@ button.secondary.wide { width: 100%; margin-top: 14px; }
 .bill { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 10px 2px; font-size: 13.5px; color: var(--muted); }
 .bill dt, .bill dd { margin: 0; }
 .bill dd { text-align: right; font-variant-numeric: tabular-nums; }
-.bill dd:last-of-type, .bill dt:last-of-type { color: var(--text); font-weight: 600; padding-top: 4px; border-top: 1px solid var(--line); }
 #cart-preview p.total, #verified-cart p.total {
   display: flex; justify-content: space-between; align-items: baseline;
   margin: 10px 2px 4px; font-family: var(--font-serif); font-size: 19px; font-weight: 600; color: var(--text);
@@ -560,3 +559,12 @@ button.seg:hover:not(:disabled) { filter: none; color: var(--text); }
 /* Next ingredient is the main move on this step, so it is the filled accent button. */
 .product-pager #product-next.next-primary { width: auto; margin-top: 0; padding: 8px 16px; font-weight: 650; }
 .product-pager #product-next.next-primary:disabled { background: var(--panel); color: var(--muted); box-shadow: none; }
+
+/* Review: a retailer note sits under its own line; an address mismatch is one clear block. */
+#cart-preview li .line-note, #verified-cart li .line-note { grid-column: 2 / -1; margin: 0; color: var(--warn); font-size: 13px; }
+.address-check { margin-top: 10px; padding: 12px 14px; border-radius: var(--radius-control); border: 1px solid var(--warn); background: var(--soft); display: grid; gap: 6px; font-size: 14px; }
+.address-check p { margin: 0; }
+.address-check dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; margin: 0; }
+.address-check dt { color: var(--muted); }
+.address-check dd { margin: 0; overflow-wrap: anywhere; }
+.address-check button { margin-top: 4px; }

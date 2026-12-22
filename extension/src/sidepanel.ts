@@ -6,8 +6,8 @@ type PantryItem = { id: number; name: string; quantity: string; unit: string | n
 type Candidate = { retailer: string; retailer_product_id: string; retailer_variant_id?: string | null; ingredient_name: string; display_name: string; brand: string | null; pack_quantity: string; pack_unit: string; available: boolean; confidence: string; reason: string; unit_price: string; recommended_quantity?: number | null; estimated_total?: string | null; image_url?: string | null };
 type ProductResults = { ingredient_name: string; missing_quantity: string; unit: string; candidates: Candidate[]; pick_product_id?: string | null; pick_quantity?: number | null; pick_reason?: string | null; best_value_product_id?: string | null; best_value_quantity?: number | null; best_value_note?: string | null; not_available?: boolean; hidden?: number; query?: string | null };
 type Cart = {
-  retailer: string; items: { product: Candidate; quantity: number; line_total: string }[]; payable_amount: string; cart_version: string;
-  live?: boolean; estimated?: boolean; bill_lines?: { label: string; value: string }[]; notices?: string[]; replaces?: string[]; address_id?: string | null; address_label?: string | null;
+  retailer: string; items: { product: Candidate; quantity: number; line_total: string; note?: string | null }[]; payable_amount: string; cart_version: string;
+  live?: boolean; estimated?: boolean; bill_lines?: { label: string; value: string }[]; notices?: string[]; replaces?: string[]; address_id?: string | null; address_label?: string | null; address_mismatch?: boolean;
 };
 type PaymentOption = { key: string; label: string; method: string; intent_app: string | null; qr: boolean; note: string | null };
 type PendingPayment = { paas_id: string; transaction_id: string | null; upi_intent_url: string | null; bridge_url: string | null; is_qr: boolean; poll_interval_seconds: number; max_poll_seconds: number };
@@ -958,6 +958,7 @@ function renderCart(target: HTMLElement, cart: Cart): void {
   for (const item of cart.items) {
     const row = el("li");
     row.append(ingredientIcon(item.product.ingredient_name, 16), el("span", "what", `${item.quantity} × ${item.product.brand ? `${item.product.brand} ` : ""}${productName(item.product)} (${plain(item.product.pack_quantity)} ${item.product.pack_unit})`), el("span", "amount", money(item.line_total)));
+    if (item.note) row.append(el("p", "line-note", item.note));
     list.append(row);
   }
   target.append(list);
@@ -969,8 +970,56 @@ function renderCart(target: HTMLElement, cart: Cart): void {
   const total = el("p", "total");
   total.append(el("span", undefined, cart.estimated ? "Estimated total" : "To pay"), el("span", undefined, money(cart.payable_amount)));
   target.append(total);
-  if (cart.address_label) target.append(paragraph(`Delivering to: ${cart.address_label}`));
+  if (cart.address_mismatch) target.append(addressCheck(cart));
+  else if (cart.address_label) target.append(paragraph(`Delivering to: ${cart.address_label}`));
   for (const notice of cart.notices ?? []) target.append(paragraph(notice, "warning"));
+}
+
+// Swiggy's cart can be set to another saved address (for example, changed in the app).
+// Show both and offer one press that updates the cart with your chosen address.
+function chosenAddressLabel(): string {
+  const select = $<HTMLSelectElement>("#swiggy-address");
+  return select.selectedOptions[0]?.value ? select.selectedOptions[0].textContent ?? "" : "the address you chose";
+}
+
+function addressCheck(cart: Cart): HTMLElement {
+  const box = el("div", "address-check keep-live");
+  box.append(paragraph("Your Swiggy cart is set to a different delivery address than the one you picked here."));
+  const both = el("dl");
+  both.append(el("dt", undefined, "Swiggy cart"), el("dd", undefined, cart.address_label || "Another saved address"),
+    el("dt", undefined, "You picked"), el("dd", undefined, chosenAddressLabel()));
+  box.append(both);
+  if (!cart.estimated) {
+    const fix = el("button", "keep-live", "Update the cart with my address"); fix.type = "button";
+    fix.addEventListener("click", () => { void useChosenAddress(fix); });
+    box.append(fix, paragraph("This updates your Swiggy cart again with the same items, delivered to the address you picked.", "meta"));
+  }
+  return box;
+}
+
+async function useChosenAddress(button: HTMLButtonElement): Promise<void> {
+  const status = $("#verified-cart");
+  const done = markBusy(button);
+  try {
+    // Reopen the product step on the server, then send the same approved items again.
+    await apiRequest<Session>(`/api/v1/sessions/${sessionId}/rewind`, jsonBody({ to: "products" }));
+    await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart/approve`, jsonBody({ selections: cartSelections, approved: true }));
+    currentCart = await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart`);
+    done();
+    showVerifiedCart(currentCart);
+  } catch (error) { done(); showError(status, error, "Could not update the cart's address."); }
+}
+
+function showVerifiedCart(cart: Cart): void {
+  const status = $("#verified-cart");
+  renderCart(status, cart);
+  status.prepend(paragraph(cart.live ? "Read back from your Swiggy cart. This is what the order will contain." : "Mock cart read-back verified.", "ok"));
+  status.hidden = false;
+  const next = $<HTMLButtonElement>("#to-order");
+  next.hidden = false; next.classList.add("keep-live");
+  // The order waits until the cart and your chosen address agree.
+  next.disabled = Boolean(cart.address_mismatch);
+  next.title = cart.address_mismatch ? "Update the cart with your address first" : "";
 }
 
 $<HTMLButtonElement>("#preview-cart").addEventListener("click", async () => {
@@ -1002,12 +1051,8 @@ $<HTMLButtonElement>("#approve-cart").addEventListener("click", async () => {
     await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart/approve`, jsonBody({ selections: cartSelections, approved: true }));
     currentCart = await apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart`);
     done(); button.disabled = true;
-    renderCart(status, currentCart);
-    status.prepend(paragraph(currentCart.live ? "Read back from your Swiggy cart. This is what the order will contain." : "Mock cart read-back verified.", "ok"));
-    status.hidden = false;
+    showVerifiedCart(currentCart);
     lockStep(3);
-    const next = $<HTMLButtonElement>("#to-order");
-    next.hidden = false; next.classList.add("keep-live");
     lockStep(4);
     furthestStep = Math.max(furthestStep, 5);
     setProgress(4);
