@@ -30,6 +30,7 @@ EventKind = Literal[
     "state_change",
     "approval",
     "fallback",
+    "tool_list",
 ]
 
 # Which swimlane in the view an event belongs to.

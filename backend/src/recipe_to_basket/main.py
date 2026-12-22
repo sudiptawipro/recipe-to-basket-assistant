@@ -24,7 +24,14 @@ from sqlalchemy.orm import Session, object_session
 from starlette.concurrency import run_in_threadpool
 
 from recipe_to_basket.agent import events
-from recipe_to_basket.agent.tools import Harness, ToolDeniedError, ToolLimitError, build_registry
+from recipe_to_basket.agent.tools import (
+    Harness,
+    PantryView,
+    SessionView,
+    ToolDeniedError,
+    ToolLimitError,
+    build_registry,
+)
 from recipe_to_basket.agent.workflow import WorkflowState, rewind, transition
 from recipe_to_basket.domain.ingredients import (
     MissingIngredient,
@@ -235,6 +242,10 @@ def _record_approval(
 LOCAL_USER_ID = "local-user"
 _APPROVAL_HASH_KEY = secrets.token_bytes(32)
 MAX_TOOL_CALLS_PER_REQUEST = 8
+# Finding products lets the agent read the pantry and work out what to buy before it searches,
+# so that one request gets a larger budget. Retries count against it too.
+MAX_TOOL_CALLS_AGENT_SEARCH = 12
+AGENT_MAX_STEPS = 6
 
 
 class SwiggyAddress(BaseModel):
@@ -345,7 +356,26 @@ async def tool_limit(_: Request, __: ToolLimitError) -> JSONResponse:
     return JSONResponse(status_code=409, content={"detail": "Tool-call limit reached"})
 
 
-def _harness(db: Session, session: ShoppingSessionRow, memory: dict | None = None) -> Harness:
+def _session_view(db: Session, session: ShoppingSessionRow) -> SessionView:
+    """What the session's read-only tools may read, so the agent can call them by name."""
+    staples = db.scalars(
+        select(PantryItemRow.canonical_name)
+        .where(PantryItemRow.user_id == LOCAL_USER_ID)
+        .order_by(PantryItemRow.canonical_name)
+    ).all()
+    return SessionView(
+        recipe=Recipe.model_validate(session.recipe) if session.recipe else None,
+        pantry=_pantry(session),
+        staples=list(staples),
+    )
+
+
+def _harness(
+    db: Session,
+    session: ShoppingSessionRow,
+    memory: dict | None = None,
+    max_calls: int | None = None,
+) -> Harness:
     """One bounded, audited harness per request.
 
     Every tool runs only in the workflow states its spec allows, whatever the route does.
@@ -357,8 +387,8 @@ def _harness(db: Session, session: ShoppingSessionRow, memory: dict | None = Non
     elif session.selected_retailer:
         adapter = retailer_adapter(Retailer(session.selected_retailer))
     return Harness(
-        build_registry(adapter),
-        max_calls=MAX_TOOL_CALLS_PER_REQUEST,
+        build_registry(adapter, _session_view(db, session)),
+        max_calls=max_calls or MAX_TOOL_CALLS_PER_REQUEST,
         audit_sink=make_tool_audit_sink(db, session.id),
     )
 
@@ -844,12 +874,15 @@ class ProductPicks(BaseModel):
 
 
 AGENT_SEARCH_GOAL = (
-    "Suggest one product for each ingredient to buy. Call retailer_search_products to see what "
-    "the shop has; you may search several ingredients in one call. If an ingredient has no "
-    "suitable match, search again with a simpler or more common name in the query field, "
-    "keeping its ingredient_name. Prefer in-stock products whose pack covers the amount for "
-    "the least spend. Then call finish with a pick for every ingredient you found a product "
-    "for, using a retailer_product_id from the results and the number of packs to buy."
+    "Suggest one product to buy for each ingredient of this recipe that is not already at "
+    "home. Some ingredients may be covered by the pantry, so work out what to buy before you "
+    "search: get_pantry shows what is at home, and calculate_missing_ingredients gives the "
+    "exact amounts to buy. Then call retailer_search_products for those ingredients only; you "
+    "may search several in one call. If an ingredient has no suitable match, search again with "
+    "a simpler or more common name in the query field, keeping its ingredient_name. Prefer "
+    "in-stock products whose pack covers the amount for the least spend. Call a tool only when "
+    "you need what it returns. Then call finish with a pick for every ingredient you found a "
+    "product for, using a retailer_product_id from the results and the number of packs to buy."
 )
 
 
@@ -921,7 +954,26 @@ async def _search_with_agent(
     found: dict[str, dict[str, ProductCandidate]] = {name: {} for name in wanted}
     searched: set[str] = set()
 
-    def summarise(_tool: str, output: BaseModel) -> str:
+    def summarise(tool: str, output: BaseModel) -> str:
+        if isinstance(output, PantryView):
+            have = ", ".join(item.name for item in output.have_for_this_recipe) or "nothing"
+            staples = ", ".join(output.staples) or "none saved"
+            return (
+                f"Staples you usually keep: {staples}. You said you have for this recipe: {have}. "
+                "Only what you have for this recipe is subtracted."
+            )
+        if isinstance(output, Recipe):
+            return f"For {output.servings} servings: " + "; ".join(
+                f"{item.name} {item.quantity or ''} {item.unit or ''}".strip()
+                for item in output.ingredients
+            )
+        if tool == "calculate_missing_ingredients":
+            to_buy = [
+                f"{item.name}: {item.missing_quantity} {item.unit}"
+                for item in output.items  # type: ignore[attr-defined]
+                if item.missing_quantity and item.missing_quantity > 0
+            ]
+            return "To buy: " + ("; ".join(to_buy) if to_buy else "nothing, the pantry covers it")
         lines = []
         for group in output.results:  # type: ignore[attr-defined]
             if group.ingredient_name in found:
@@ -939,10 +991,12 @@ async def _search_with_agent(
             lines.append(f"{group.ingredient_name}: {text}")
         return "\n".join(lines)
 
+    recipe = Recipe.model_validate(session.recipe)
     context = (
-        "Ingredients to buy:\n"
+        f"Recipe: {recipe.title}, for {recipe.servings} servings. Ingredients:\n"
         + "\n".join(
-            f"- {name}: {item['missing_quantity']} {item['unit']}" for name, item in wanted.items()
+            f"- {item.name}: {item.quantity or ''} {item.unit or ''}".rstrip()
+            for item in recipe.ingredients
         )
         + f"\nShop: {session.selected_retailer}"
     )
@@ -953,7 +1007,7 @@ async def _search_with_agent(
         state=state,
         finish=ProductPicks,
         summarise=summarise,
-        max_steps=4,
+        max_steps=AGENT_MAX_STEPS,
     )
     picks: dict[str, ProductPick] = {}
     if outcome.finished:
@@ -1035,7 +1089,7 @@ async def search_products(
         raise HTTPException(status_code=409, detail="Choose one retailer after checking the pantry")
     # A repeated search replaces earlier candidates; no cart has been touched yet.
     db.execute(delete(ProductMatchRow).where(ProductMatchRow.session_id == session_id))
-    harness = _harness(db, session)
+    harness = _harness(db, session, max_calls=MAX_TOOL_CALLS_AGENT_SEARCH)
     missing = await _missing_via_harness(harness, session, db)
     searchable = [
         {"ingredient_name": item.name, "missing_quantity": item.missing_quantity, "unit": item.unit}
@@ -1059,7 +1113,10 @@ async def search_products(
                 status_code=422, detail="Search is limited to 20 missing ingredients at a time"
             )
         session.retailer_address_id = request.address_id
-        harness = _harness(db, session)  # rebuilt so the adapter uses the chosen address
+        # Rebuilt so the adapter uses the chosen address; the calls made so far still count.
+        used = harness.calls
+        harness = _harness(db, session, max_calls=MAX_TOOL_CALLS_AGENT_SEARCH)
+        harness.calls = used
     planner = agent_planner() if (request.mode or "agent") == "agent" else None
     try:
         if planner is not None and searchable:
@@ -1815,6 +1872,8 @@ class ToolView(BaseModel):
     allowed_now: bool
     allowed_states: list[str]
     writes: bool
+    # The agent may ask for it (read-only and offered); the rest only the backend's code calls.
+    agent_may_pick: bool = False
 
 
 @app.get("/api/v1/internals/tools", response_model=list[ToolView], tags=["internals"])
@@ -1823,7 +1882,8 @@ async def internals_tools(session_id: str, db: Session = Depends(get_db)) -> lis
     session = db.get(ShoppingSessionRow, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    registry = build_registry(retailer_adapter(Retailer.ZEPTO))  # names and rules only
+    # Names and rules only: the practice shop stands in for the real one.
+    registry = build_registry(retailer_adapter(Retailer.ZEPTO), _session_view(db, session))
     state = WorkflowState(session.state)
     return [
         ToolView(
@@ -1831,6 +1891,7 @@ async def internals_tools(session_id: str, db: Session = Depends(get_db)) -> lis
             allowed_now=state in spec.allowed_states,
             allowed_states=sorted(item.value for item in spec.allowed_states),
             writes=spec.writes,
+            agent_may_pick=spec.model_callable and not spec.writes,
         )
         for spec in registry.specs()
     ]

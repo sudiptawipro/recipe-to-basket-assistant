@@ -12,7 +12,7 @@
     duration_ms: number | null; detail: Record<string, unknown>;
   };
   type SessionRow = { session_id: string; title: string; state: string; retailer: string | null; runs: number };
-  type ToolRow = { name: string; allowed_now: boolean; allowed_states: string[]; writes: boolean };
+  type ToolRow = { name: string; allowed_now: boolean; allowed_states: string[]; writes: boolean; agent_may_pick?: boolean };
 
   const api = "http://127.0.0.1:8000";
 
@@ -50,6 +50,7 @@
   const GATES: Record<string, string> = { INGREDIENTS_CONFIRMED: "ingredients_confirmed", PRODUCTS_CONFIRMED: "cart_update_approved", ORDER_SUBMITTED: "order_approved", AWAITING_APP_ORDER: "handed_to_retailer_app" };
   const TOOL_NAMES: Record<string, [string, string | null]> = {
     calculate_missing_ingredients: ["Work out what to buy", null],
+    get_pantry: ["Read your pantry", null],
     scale_recipe: ["Scale the recipe", null],
     normalise_ingredients: ["Tidy ingredient names", null],
     retailer_search_products: ["Search Swiggy products", "search_products"],
@@ -67,6 +68,7 @@
   // Why the backend's own step code calls each tool (the AI model doesn't choose these).
   const TOOL_WHY: Record<string, string> = {
     calculate_missing_ingredients: "to work out what to buy after your pantry answers",
+    get_pantry: "to read the staples you keep and what you have for this recipe",
     scale_recipe: "to fit the recipe to your servings",
     normalise_ingredients: "to tidy ingredient names before searching",
     retailer_search_products: "to find products for what you need",
@@ -191,6 +193,7 @@
         item.append(text);
         item.title = `Allowed in: ${tool.allowed_states.map(stateName).join(", ")}`;
         if (tool.writes) item.append(el("span", "tag", "Changes Swiggy"));
+        else if (tool.agent_may_pick) item.append(el("span", "tag agent", "Agent may pick"));
         list.append(item);
       }
     } catch { /* the backend may be restarting; the next state change tries again */ }
@@ -219,6 +222,15 @@
     return { lane: "harness", title: "Checks pass", note: `allowed in "${state}" · call ${str(start?.detail.call)} of ${str(start?.detail.budget)} · arguments fit · timeout set`, status: "ok", event: start };
   }
 
+  // A failed try the harness repeats: a read that timed out. A write is never repeated.
+  const retrying = (end: AgentEvent | undefined): boolean => !!end && end.status === "failed" && /^Read-only, safe to repeat/.test(str(end.detail.retry));
+  function retryNode(ends: AgentEvent[]): Node | null {
+    const first = ends.find((e) => e.status === "failed" && e.detail.retry);
+    if (!first) return null;
+    const again = retrying(first);
+    return { lane: "harness", title: again ? "Timed out, tried again" : "Timed out, not retried", note: str(first.detail.retry), status: again ? "wait" : "bad", event: first };
+  }
+
   function toolNodes(name: string, start: AgentEvent | undefined, end: AgentEvent | undefined): Node[] {
     const nodes: Node[] = [];
     const [label, mcp] = TOOL_NAMES[name] ?? [toolName(name), null];
@@ -241,6 +253,12 @@
       }
       if (e.kind === "approval") {
         out.push({ kind: "ribbon", ts: e.ts_ms, tone: "approval", nodes: [{ lane: "user", title: `You approved ${APPROVAL_NAMES[e.name] ?? e.name}`, note: e.detail.version ? `bound to version ${str(e.detail.version)}` : "", status: "ok", event: e }] });
+        i++; continue;
+      }
+      if (e.kind === "tool_list") {
+        const offered = (e.detail.offered as string[] | undefined) ?? [];
+        const writes = (e.detail.writes_kept as string[] | undefined) ?? [];
+        out.push({ kind: "ribbon", ts: e.ts_ms, tone: "tools", nodes: [{ lane: "harness", title: `Harness gives the agent ${offered.length} read-only tool${offered.length === 1 ? "" : "s"}, at most ${str(e.detail.max_steps)} steps`, note: `${offered.join(", ")} · kept from it: ${writes.join(", ")} and every other write`, event: e }] });
         i++; continue;
       }
       if (e.kind === "fallback") {
@@ -266,15 +284,18 @@
         if (ask) {
           nodes.push({ lane: "model", title: ask.name === "finish" ? "Says it's done" : `Asks for ${toolName(ask.name)}`, code: ask.name, event: ask });
           let start: AgentEvent | undefined; let end: AgentEvent | undefined; let refused: AgentEvent | undefined;
+          const ends: AgentEvent[] = [];
           while (i < sorted.length && sorted[i].name === ask.name && ["tool_start", "tool_end", "tool_refused"].includes(sorted[i].kind)) {
-            if (sorted[i].kind === "tool_start") start = sorted[i];
-            else if (sorted[i].kind === "tool_end") end = sorted[i];
+            if (sorted[i].kind === "tool_start") start = start ?? sorted[i];
+            else if (sorted[i].kind === "tool_end") { end = sorted[i]; ends.push(sorted[i]); }
             else refused = sorted[i];
             i++;
           }
           if (ask.name === "finish") nodes.push(refused ? harnessNode(undefined, refused) : { lane: "harness", title: "Picks checked", note: "every pick must be a product the search returned", status: "ok" });
           else {
             nodes.push(harnessNode(start, refused));
+            const retry = retryNode(ends);
+            if (retry) nodes.push(retry);
             if (!refused) nodes.push(...toolNodes(ask.name, start, end));
           }
         }
@@ -283,14 +304,17 @@
       }
       if (e.kind === "tool_start" || e.kind === "tool_end" || e.kind === "tool_refused") {
         let start: AgentEvent | undefined; let end: AgentEvent | undefined; let refused: AgentEvent | undefined;
+        const ends: AgentEvent[] = [];
         const name = e.name;
         while (i < sorted.length && sorted[i].name === name && ["tool_start", "tool_end", "tool_refused"].includes(sorted[i].kind)) {
-          if (sorted[i].kind === "tool_start") { if (start && (end || refused)) break; start = sorted[i]; }
-          else if (sorted[i].kind === "tool_end") end = sorted[i];
+          if (sorted[i].kind === "tool_start") { if (start && (refused || (end && !retrying(end)))) break; start = start ?? sorted[i]; }
+          else if (sorted[i].kind === "tool_end") { end = sorted[i]; ends.push(sorted[i]); }
           else refused = sorted[i];
           i++;
         }
         const nodes: Node[] = [{ lane: "api", title: `Backend calls ${toolName(name)}`, note: TOOL_WHY[name] ?? "this step needs it; the step's code chooses it, not the AI model" }, harnessNode(start, refused)];
+        const retry = retryNode(ends);
+        if (retry) nodes.push(retry);
         if (!refused) nodes.push(...toolNodes(name, start, end));
         out.push({ kind: "chain", ts: (start ?? end ?? refused ?? e).ts_ms, nodes });
         continue;

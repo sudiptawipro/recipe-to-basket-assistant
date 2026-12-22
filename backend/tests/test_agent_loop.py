@@ -204,12 +204,12 @@ def test_a_failing_model_falls_back_to_the_fixed_pipeline(client, monkeypatch) -
 
 def test_the_step_limit_ends_the_loop(client, monkeypatch) -> None:
     groups, run = _search(client, monkeypatch, "agent-5", ScriptedPlanner([]))
-    assert sum(e["kind"] == "agent_step" for e in run) == 4
+    assert sum(e["kind"] == "agent_step" for e in run) == 6
     fallback = next(e for e in run if e["kind"] == "fallback")
     assert fallback["detail"]["reason"] == "step limit reached"
     assert fallback["detail"]["ingredients"] == []  # already searched, nothing to fill
     tool_calls = [e for e in run if e["kind"] == "tool_start"]
-    assert len(tool_calls) <= 8  # inside the per-request budget
+    assert len(tool_calls) <= 12  # inside the search request's budget
     assert groups[0]["candidates"]
 
 
@@ -240,3 +240,160 @@ def test_a_query_is_searched_but_filed_under_the_ingredient() -> None:
     assert group.ingredient_name == "nariyal doodh" and group.candidates
     assert {c.ingredient_name for c in group.candidates} == {"nariyal doodh"}
     assert registry.model_names(WorkflowState.PRODUCTS_CONFIRMED) == []  # no write is ever offered
+
+
+def _stage_tools(run: list[dict]) -> list[str]:
+    return [e["name"] for e in run if e["kind"] == "tool_start"]
+
+
+def test_the_agent_reads_the_pantry_and_works_out_what_to_buy(client, monkeypatch) -> None:
+    planner = ScriptedPlanner(
+        [
+            call("get_pantry", {}, "Check what is at home first"),
+            call("calculate_missing_ingredients", {}, "Work out what to buy"),
+            call("retailer_search_products", {"items": [COCONUT]}, "Search only what is missing"),
+            pick_first,
+        ]
+    )
+    groups, run = _search(client, monkeypatch, "agent-7", planner)
+    offered = next(e for e in run if e["kind"] == "tool_list")["detail"]
+    assert offered["offered"] == [
+        "calculate_missing_ingredients",
+        "get_pantry",
+        "retailer_search_products",
+        "scale_recipe",
+    ]
+    assert {"retailer_add_to_cart", "retailer_checkout"} <= set(offered["writes_kept"])
+    assert offered["max_steps"] == 6
+    steps = [(e["name"], e["detail"]["thought"]) for e in run if e["kind"] == "agent_step"]
+    assert steps[0] == ("get_pantry", "Check what is at home first")
+    # The agent chose these; the harness ran each one through its checks.
+    assert _stage_tools(run)[-3:] == [
+        "get_pantry",
+        "calculate_missing_ingredients",
+        "retailer_search_products",
+    ]
+    # The model sends no arguments; the harness fills in the recipe from the session.
+    bound = [
+        e for e in run if e["kind"] == "tool_start" and e["name"] == "calculate_missing_ingredients"
+    ][-1]
+    assert bound["detail"]["input"]["ingredients"][0]["name"] == "coconut milk"
+    assert "Reads your pantry" in planner.prompts[0]  # each tool comes with a description
+    assert "To buy: coconut milk: 400 ml" in planner.prompts[2]
+    assert groups[0]["pick_product_id"]
+
+
+def test_a_tool_the_model_must_not_have_is_refused(client, monkeypatch) -> None:
+    planner = ScriptedPlanner(
+        [
+            call("retailer_add_to_cart", {"items": [], "approval_id": "x"}, "Add the best one"),
+            call("retailer_search_products", {"items": [COCONUT]}),
+            pick_first,
+        ]
+    )
+    _, run = _search(client, monkeypatch, "agent-8", planner)
+    refused = next(e for e in run if e["kind"] == "tool_refused")
+    assert refused["name"] == "retailer_add_to_cart" and refused["status"] == "not_offered"
+    assert "retailer_add_to_cart" not in _stage_tools(run)
+    assert "retailer_add_to_cart was refused" in planner.prompts[1]
+
+
+def _flaky_search(monkeypatch, failures: int) -> list[int]:
+    from recipe_to_basket.integrations.retailers import MockRetailerAdapter
+
+    original = MockRetailerAdapter.search_products
+    calls = [0]
+
+    async def flaky(self, ingredient_name):
+        calls[0] += 1
+        if calls[0] <= failures:
+            raise TimeoutError("Tool timed out: retailer_search_products")
+        return await original(self, ingredient_name)
+
+    monkeypatch.setattr(MockRetailerAdapter, "search_products", flaky)
+    return calls
+
+
+def test_a_timed_out_search_is_retried_once(client, monkeypatch) -> None:
+    calls = _flaky_search(monkeypatch, failures=1)
+    planner = ScriptedPlanner([call("retailer_search_products", {"items": [COCONUT]}), pick_first])
+    groups, run = _search(client, monkeypatch, "agent-9", planner)
+    search = [e for e in run if e["name"] == "retailer_search_products" and "tool" in e["kind"]]
+    failed = next(e for e in search if e["kind"] == "tool_end" and e["status"] == "failed")
+    assert failed["detail"]["retry"].startswith("Read-only, safe to repeat")
+    retried = [e for e in search if e["detail"].get("attempt") == 2]
+    assert [e["kind"] for e in retried] == ["tool_start", "tool_end"]
+    assert retried[-1]["status"] == "succeeded"
+    assert calls[0] == 2
+    assert groups[0]["pick_product_id"]  # the model never had to know about the timeout
+
+
+def test_a_search_that_fails_twice_is_reported_to_the_model(client, monkeypatch) -> None:
+    _flaky_search(monkeypatch, failures=2)
+    planner = ScriptedPlanner(
+        [
+            call("retailer_search_products", {"items": [COCONUT]}),
+            call("retailer_search_products", {"items": [COCONUT]}, "Try once more"),
+            pick_first,
+        ]
+    )
+    groups, _ = _search(client, monkeypatch, "agent-10", planner)
+    assert "failed (TimeoutError even after a retry)" in planner.prompts[1]
+    assert groups[0]["pick_product_id"]
+
+
+def test_a_write_that_times_out_is_never_retried() -> None:
+    from pydantic import BaseModel
+
+    from recipe_to_basket.agent import events
+    from recipe_to_basket.agent.tools import Harness, ToolRegistry, ToolSpec
+    from recipe_to_basket.agent.workflow import WorkflowState
+
+    class Empty(BaseModel):
+        pass
+
+    tries = [0]
+
+    async def slow_write(_args):
+        tries[0] += 1
+        raise TimeoutError("no reply")
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolSpec(
+            "retailer_checkout",
+            Empty,
+            Empty,
+            frozenset({WorkflowState.ORDER_SUBMITTED}),
+            slow_write,
+            writes=True,
+        )
+    )
+    recorder = events.Recorder("write-test", "Order")
+    token = events.start(recorder)
+    try:
+        with pytest.raises(TimeoutError):
+            asyncio.run(
+                Harness(registry, retry_delay=0).call(
+                    "retailer_checkout", {}, WorkflowState.ORDER_SUBMITTED
+                )
+            )
+    finally:
+        events.stop(token)
+    assert tries[0] == 1
+    failed = [e for e in recorder.events if e.kind == "tool_end"]
+    assert failed[0].detail["retry"].startswith("Not retried")
+
+
+def test_the_tool_list_marks_what_the_agent_may_pick(client) -> None:
+    sid = "agent-11"
+    _ready_to_search(client, sid)
+    tools = {
+        tool["name"]: tool
+        for tool in client.get("/api/v1/internals/tools", params={"session_id": sid}).json()
+    }
+    for name in ("get_pantry", "calculate_missing_ingredients", "scale_recipe"):
+        assert tools[name]["agent_may_pick"] and not tools[name]["writes"]
+    assert tools["retailer_search_products"]["agent_may_pick"]
+    assert not tools["retailer_add_to_cart"]["agent_may_pick"]
+    assert not tools["retailer_checkout"]["agent_may_pick"]

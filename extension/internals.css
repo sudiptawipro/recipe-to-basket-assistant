@@ -174,6 +174,7 @@ button.link:hover { text-decoration: underline; }
 .beat.tone-state .node { background: var(--panel); border-color: transparent; }
 .beat.tone-approval .node { background: var(--good-soft); border-color: var(--good); }
 .beat.tone-fallback .node { background: var(--soft); border-style: dashed; border-color: var(--accent); }
+.beat.tone-tools .node { background: var(--good-soft); border-color: transparent; }
 .running { color: var(--primary); font-size: 13px; margin: 4px 0 0 86px; }
 
 /* Full log: every event, one line each */
@@ -233,3 +234,4 @@ pre { margin: 0 0 10px; padding: 12px; border-radius: 12px; background: #2a2926;
 #log[data-filter="harness"] .log-row.lane-harness, #log[data-filter="model"] .log-row.lane-model,
 #log[data-filter="retailer"] .log-row.lane-retailer { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { #timeline[data-filter] .node { transition: none; } }
+.tools li .tag.agent { background: var(--model-soft); color: var(--model); }
