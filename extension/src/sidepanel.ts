@@ -237,9 +237,11 @@ async function refreshConnection(): Promise<boolean> {
     const connection = await apiRequest<{ connected: boolean }>("/api/v1/retailers/swiggy/status");
     badge.textContent = connection.connected ? "Swiggy connected" : "Swiggy not connected";
     badge.className = `conn-badge ${connection.connected ? "on" : "off"}`;
-    text.textContent = connection.connected ? "Your Swiggy account is connected." : "Connect your Swiggy account to search and order.";
-    text.className = connection.connected ? "ok" : "";
+    text.textContent = connection.connected ? "Swiggy account connected" : "Swiggy isn't connected yet";
+    $("#swiggy-connection").className = `conn-card ${connection.connected ? "on" : "off"}`;
     link.hidden = connection.connected;
+    $("#swiggy-connect-hint").hidden = connection.connected;
+    $("#address-block").hidden = !connection.connected;
     return connection.connected;
   } catch {
     badge.textContent = "Backend offline";
@@ -259,17 +261,37 @@ async function refreshSwiggyAddresses(): Promise<void> {
     const addresses = await apiRequest<{ id: string; label: string }[]>("/api/v1/retailers/swiggy/addresses");
     addressSelect.replaceChildren();
     for (const address of addresses) {
-      const option = el("option", undefined, address.label); option.value = address.id; addressSelect.append(option);
+      const option = el("option", undefined, address.label); option.value = address.id; option.title = address.label; addressSelect.append(option);
     }
-    status.textContent = addresses.length ? `${addresses.length} saved address${addresses.length === 1 ? "" : "es"} loaded from Swiggy.` : "No saved Swiggy addresses found.";
+    showFullAddress();
+    status.textContent = addresses.length ? "" : "No saved Swiggy addresses found. Add one in the Swiggy app, then check again.";
   } catch (error) { showError(status, error, "Could not load Swiggy addresses."); }
   finally { done(); }
 }
 
+// A long address is cut to one line in the list; the full text shows under it.
+function showFullAddress(): void {
+  const select = $<HTMLSelectElement>("#swiggy-address");
+  $("#address-full").textContent = select.selectedOptions[0]?.value ? select.selectedOptions[0].textContent ?? "" : "";
+}
+$<HTMLSelectElement>("#swiggy-address").addEventListener("change", showFullAddress);
+
 $<HTMLButtonElement>("#refresh-swiggy-addresses").addEventListener("click", () => { void refreshSwiggyAddresses(); });
-// Coming back from the Swiggy sign-in tab refreshes the badge by itself.
-window.addEventListener("focus", () => { void refreshConnection(); });
-void refreshConnection();
+// Coming back from the Swiggy sign-in tab refreshes the card, and loads addresses once connected.
+const syncSwiggy = async (): Promise<void> => {
+  if (await refreshConnection() && !$<HTMLSelectElement>("#swiggy-address").value) await refreshSwiggyAddresses();
+};
+window.addEventListener("focus", () => { void syncSwiggy(); });
+void syncSwiggy();
+
+for (const mark of Array.from(document.querySelectorAll<HTMLElement>(".shop-mark[data-icon]"))) mark.append(iconSvg(mark.dataset.icon!, 22));
+for (const radio of Array.from(document.querySelectorAll<HTMLInputElement>('input[name="shop"]'))) {
+  radio.addEventListener("change", () => {
+    const select = $<HTMLSelectElement>("#retailer");
+    select.value = radio.value;
+    select.dispatchEvent(new Event("change"));
+  });
+}
 
 $<HTMLSelectElement>("#retailer").addEventListener("change", (event) => {
   const swiggy = (event.currentTarget as HTMLSelectElement).value === "swiggy_instamart";

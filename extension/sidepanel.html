@@ -119,18 +119,27 @@
         <div class="step-head"><span class="step-num">4</span><h2>Pick your products</h2></div>
         <div id="pantry-summary" class="pantry-summary" hidden></div>
         <div class="shop-setup">
-          <div>
-            <label for="retailer">Shop</label>
-            <select id="retailer"><option value="swiggy_instamart">Swiggy Instamart</option><option value="zepto">Zepto (mock)</option></select>
-          </div>
+          <fieldset class="shop-pick" id="shop-pick">
+            <legend>Shop</legend>
+            <label class="shop-tile"><input type="radio" name="shop" value="swiggy_instamart" checked />
+              <span class="shop-mark" data-icon="store" aria-hidden="true"></span>
+              <span class="shop-text"><strong>Swiggy Instamart</strong><span>Your real account</span></span></label>
+            <label class="shop-tile"><input type="radio" name="shop" value="zepto" />
+              <span class="shop-mark" data-icon="store" aria-hidden="true"></span>
+              <span class="shop-text"><strong>Zepto</strong><span>Practice run, nothing is ordered</span></span></label>
+            <select id="retailer" hidden aria-hidden="true" tabindex="-1"><option value="swiggy_instamart">Swiggy Instamart</option><option value="zepto">Zepto (mock)</option></select>
+          </fieldset>
           <div id="swiggy-connect-panel">
-            <div id="swiggy-connection" class="conn-row">
-              <span id="swiggy-conn-text">Checking your Swiggy account…</span>
-              <a id="swiggy-connect" class="connect-link" href="http://127.0.0.1:8000/api/v1/retailers/swiggy/connect" target="_blank" rel="noreferrer">Connect Swiggy</a>
-              <button id="refresh-swiggy-addresses" class="link-button" type="button">I've connected, check again</button>
+            <div id="swiggy-connection" class="conn-card off">
+              <div class="conn-line"><span class="conn-dot" aria-hidden="true"></span><span id="swiggy-conn-text">Checking your Swiggy account…</span></div>
+              <a id="swiggy-connect" class="button-link" href="http://127.0.0.1:8000/api/v1/retailers/swiggy/connect" target="_blank" rel="noreferrer">Connect Swiggy</a>
+              <p id="swiggy-connect-hint" class="meta">Opens Swiggy's own sign-in in a new tab. Come back here when you're done. <button id="refresh-swiggy-addresses" class="link-button" type="button">Check again</button></p>
             </div>
-            <label for="swiggy-address">Deliver to</label>
-            <select id="swiggy-address"><option value="">Connect Swiggy to load your addresses</option></select>
+            <div id="address-block" hidden>
+              <label for="swiggy-address">Deliver to</label>
+              <select id="swiggy-address"><option value="">Loading your saved addresses…</option></select>
+              <p id="address-full" class="meta address-full"></p>
+            </div>
             <p id="swiggy-status" role="status"></p>
           </div>
         </div>
