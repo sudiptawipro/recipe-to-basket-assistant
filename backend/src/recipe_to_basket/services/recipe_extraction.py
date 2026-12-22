@@ -2,11 +2,11 @@ import asyncio
 import ipaddress
 import json
 import socket
-from decimal import InvalidOperation
 from urllib.parse import urlsplit
 
 import httpx
 
+from recipe_to_basket.domain.ingredient_text import parse_line
 from recipe_to_basket.domain.recipes import Ingredient, Recipe
 from recipe_to_basket.integrations.llm import RecipeProvider, recipe_provider
 
@@ -47,29 +47,9 @@ def _walk_recipe(value: object) -> dict | None:
     return None
 
 
-def _parse_amount(raw: str) -> tuple[str, str | None, str | None]:
-    import re
-
-    match = re.match(r"^\s*(\d+(?:[./]\d+)?)\s*([a-zA-Z]+)?\s+(.+?)\s*$", raw)
-    if not match:
-        return raw.strip(), None, None
-    amount, unit, name = match.groups()
-    try:
-        if "/" in amount:
-            top, bottom = amount.split("/", 1)
-            from decimal import Decimal
-
-            quantity = str(Decimal(top) / Decimal(bottom))
-        else:
-            quantity = amount
-    except (InvalidOperation, ZeroDivisionError):
-        return raw.strip(), None, None
-    return name, quantity, unit
-
-
 def parse_ingredient_text(raw: str) -> Ingredient:
-    name, quantity, unit = _parse_amount(raw)
-    return Ingredient(name=name, quantity=quantity, unit=unit, source_text=raw.strip())
+    """One recipe line to an ingredient, with real units only and notes split off."""
+    return Ingredient(**parse_line(raw), source_text=raw.strip()[:300])
 
 
 def parse_jsonld_recipe(html: str, source_url: str) -> Recipe | None:
@@ -87,10 +67,8 @@ def parse_jsonld_recipe(html: str, source_url: str) -> Recipe | None:
             continue
         ingredients = []
         for line in raw.get("recipeIngredient", []):
-            name, quantity, unit = _parse_amount(str(line))
-            ingredients.append(
-                Ingredient(name=name, quantity=quantity, unit=unit, source_text=str(line))
-            )
+            if str(line).strip():
+                ingredients.append(parse_ingredient_text(str(line)))
         if not ingredients:
             continue
         instructions = raw.get("recipeInstructions", [])

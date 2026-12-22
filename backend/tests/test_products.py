@@ -33,12 +33,13 @@ def test_rank_candidates_prefers_relevant_available_pack_fit_and_cost() -> None:
         "g",
     )
 
+    # Nuggets do not match "chicken breast", so they are dropped rather than offered.
     assert [item.display_name for item in ranked] == [
         "Chicken Breast Value 500 g",
         "Chicken Breast 500 g",
-        "Chicken Nuggets 1 kg",
         "Chicken Breast 500 g out of stock",
     ]
+    assert ranked[0].confidence == Decimal("1.00")
     assert ranked[0].recommended_quantity == 1
     assert ranked[0].estimated_total == Decimal(95)
 

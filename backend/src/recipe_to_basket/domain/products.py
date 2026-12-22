@@ -1,5 +1,4 @@
 import math
-import re
 from decimal import Decimal
 from enum import StrEnum
 
@@ -26,6 +25,7 @@ class ProductCandidate(BaseModel):
     unit_price: Decimal = Field(ge=0)
     recommended_quantity: int | None = Field(default=None, ge=1, le=50)
     estimated_total: Decimal | None = Field(default=None, ge=0)
+    image_url: str | None = None
 
 
 class CartSelection(BaseModel):
@@ -68,6 +68,14 @@ class IngredientProductResults(BaseModel):
     pick_product_id: str | None = None
     pick_quantity: int | None = None
     pick_reason: str | None = None
+    # Plain-code best value: the in-stock match that covers the amount for the least spend.
+    best_value_product_id: str | None = None
+    best_value_quantity: int | None = None
+    best_value_note: str | None = None
+    # True when the shop returned nothing whose name matches this ingredient.
+    not_available: bool = False
+    hidden: int = 0  # results dropped because their name did not match
+    query: str | None = None  # the search text used, when it differs from the name
 
 
 class PaymentOption(BaseModel):
@@ -115,25 +123,90 @@ def rank_product_candidates(
     required_unit: str,
     limit: int = 5,
 ) -> list[ProductCandidate]:
-    """Sort live or mock variants by match, availability, pack fit, and estimated spend."""
-    from recipe_to_basket.domain.ingredients import convert
+    """Keep products whose name matches the ingredient, then sort by stock, match, pack fit
+    and spend. A product that does not match is dropped, never shown as an option."""
+    from recipe_to_basket.domain.matching import main_word, match_score
 
-    tokens = set(re.findall(r"[a-z0-9]+", ingredient_name.casefold()))
+    head = main_word(ingredient_name) or ingredient_name
     ranked: list[tuple[tuple[object, ...], ProductCandidate]] = []
     for candidate in candidates:
-        name_tokens = set(re.findall(r"[a-z0-9]+", candidate.display_name.casefold()))
-        overlap = len(tokens & name_tokens) / max(len(tokens), 1)
-        pack_in_required_unit = convert(candidate.pack_quantity, candidate.pack_unit, required_unit)
+        score = match_score(ingredient_name, f"{candidate.brand or ''} {candidate.display_name}")
+        if score == 0:
+            continue
+        need, pack_in_required_unit = _fit(
+            candidate, ingredient_name, required_quantity, required_unit
+        )
         compatible = pack_in_required_unit is not None and pack_in_required_unit > 0
         if compatible:
-            packs = min(50, max(1, math.ceil(required_quantity / pack_in_required_unit)))
-            excess = pack_in_required_unit * packs - required_quantity
+            packs = min(50, max(1, math.ceil(need / pack_in_required_unit)))
+            excess = pack_in_required_unit * packs - need
             spend = candidate.unit_price * packs
         else:
             packs, excess, spend = 1, Decimal("Infinity"), candidate.unit_price
         updated = candidate.model_copy(
-            update={"recommended_quantity": packs, "estimated_total": spend}
+            update={
+                "recommended_quantity": packs,
+                "estimated_total": spend,
+                "confidence": score,
+                "reason": "Name matches the ingredient"
+                if score == 1
+                else f"Name matches {head}, a close fit",
+            }
         )
-        ranked.append(((not candidate.available, -overlap, not compatible, excess, spend), updated))
+        ranked.append(((not candidate.available, -score, not compatible, spend, excess), updated))
     ranked.sort(key=lambda row: row[0])
     return [candidate for _, candidate in ranked[:limit]]
+
+
+def _fit(
+    candidate: ProductCandidate, ingredient_name: str, quantity: Decimal, unit: str
+) -> tuple[Decimal, Decimal | None]:
+    """The need and one pack in the same unit: the recipe's unit, or grams for counted items
+    such as onions when the pack is sold by weight. The pack is None when they can't meet."""
+    from recipe_to_basket.domain.ingredients import convert
+    from recipe_to_basket.domain.matching import approx_grams
+
+    pack = convert(candidate.pack_quantity, candidate.pack_unit, unit)
+    if pack is not None:
+        return quantity, pack
+    grams = approx_grams(ingredient_name, quantity, unit)
+    pack_grams = convert(candidate.pack_quantity, candidate.pack_unit, "g")
+    if grams is not None and pack_grams is not None:
+        return grams, pack_grams
+    return quantity, None
+
+
+def best_value(
+    ranked: list[ProductCandidate],
+    required_quantity: Decimal,
+    required_unit: str,
+    ingredient_name: str = "",
+) -> tuple[ProductCandidate, str] | None:
+    """The in-stock match that covers the amount for the least spend, and why, in words."""
+    options = []
+    for candidate in ranked:
+        need, pack = _fit(candidate, ingredient_name, required_quantity, required_unit)
+        if not candidate.available or pack is None or pack <= 0:
+            continue
+        packs = candidate.recommended_quantity or 1
+        options.append((candidate.unit_price * packs, pack * packs - need, candidate))
+    if not options:
+        return None
+    spend, _, choice = min(options, key=lambda row: (row[0], row[1]))
+    packs = choice.recommended_quantity or 1
+    size = f"{_plain(choice.pack_quantity)} {choice.pack_unit}"
+    need = f"{_plain(required_quantity)} {required_unit}"
+    if convert_unit_mismatch(choice, required_unit):
+        need += " (about the weight of that many)"
+    return choice, f"{packs} x {size} covers {need} for Rs {_plain(spend)}, the lowest spend"
+
+
+def _plain(value: Decimal) -> str:
+    text = f"{value.normalize():f}"
+    return text
+
+
+def convert_unit_mismatch(candidate: ProductCandidate, required_unit: str) -> bool:
+    from recipe_to_basket.domain.ingredients import convert
+
+    return convert(candidate.pack_quantity, candidate.pack_unit, required_unit) is None
