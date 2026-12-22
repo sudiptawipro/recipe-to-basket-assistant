@@ -28,10 +28,19 @@ def test_rewind_goes_back_only_to_decision_points_and_never_after_the_order() ->
             rewind(current, target)
 
 
-def test_a_verified_cart_can_end_as_an_order_placed_in_the_retailer_app() -> None:
+def test_finishing_in_the_retailer_app_waits_on_you_then_ends_confirmed() -> None:
     assert (
-        transition(WorkflowState.CART_VERIFIED, WorkflowState.ORDER_CONFIRMED)
+        transition(WorkflowState.CART_VERIFIED, WorkflowState.AWAITING_APP_ORDER)
+        == WorkflowState.AWAITING_APP_ORDER
+    )
+    assert (
+        transition(WorkflowState.AWAITING_APP_ORDER, WorkflowState.ORDER_CONFIRMED)
         == WorkflowState.ORDER_CONFIRMED
     )
+    # Paying here after all goes back to the verified cart.
+    assert (
+        transition(WorkflowState.AWAITING_APP_ORDER, WorkflowState.CART_VERIFIED)
+        == WorkflowState.CART_VERIFIED
+    )
     with pytest.raises(ValueError):
-        transition(WorkflowState.CART_UPDATED, WorkflowState.ORDER_CONFIRMED)
+        transition(WorkflowState.CART_VERIFIED, WorkflowState.ORDER_CONFIRMED)

@@ -491,6 +491,7 @@ CART_READ_STATES = frozenset(
         WorkflowState.PRODUCTS_CONFIRMED,
         WorkflowState.CART_UPDATED,
         WorkflowState.CART_VERIFIED,
+        WorkflowState.AWAITING_APP_ORDER,
         WorkflowState.AWAITING_ORDER_APPROVAL,
         WorkflowState.ORDER_SUBMITTED,
     }
@@ -620,7 +621,7 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
             "retailer_find_app_order",
             FindOrderInput,
             OrderLookup,
-            frozenset({WorkflowState.CART_VERIFIED}),
+            frozenset({WorkflowState.CART_VERIFIED, WorkflowState.AWAITING_APP_ORDER}),
             find_app_order,
             timeout_seconds=30,
         )

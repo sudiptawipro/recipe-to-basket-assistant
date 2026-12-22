@@ -348,6 +348,7 @@ def test_finishing_in_the_swiggy_app_never_checks_out(
     assert handed.status_code == 200, handed.text
     assert handed.json()["cart"]["cart_version"] == verified["cart_version"]
     assert "places nothing" in handed.json()["message"]
+    assert api_client.get("/api/v1/sessions/app-1").json()["state"] == "AWAITING_APP_ORDER"
     assert fake.names().count("get_orders") == 1  # notes the open orders, read-only
 
     nothing = api_client.post("/api/v1/sessions/app-1/handoff/check")

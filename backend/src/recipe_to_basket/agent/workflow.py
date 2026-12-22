@@ -13,6 +13,8 @@ class WorkflowState(StrEnum):
     CART_UPDATED = "CART_UPDATED"
     CART_VERIFIED = "CART_VERIFIED"
     AWAITING_ORDER_APPROVAL = "AWAITING_ORDER_APPROVAL"
+    # You chose to finish in the Swiggy app: the cart is there, this app sends no checkout.
+    AWAITING_APP_ORDER = "AWAITING_APP_ORDER"
     ORDER_SUBMITTED = "ORDER_SUBMITTED"
     ORDER_CONFIRMED = "ORDER_CONFIRMED"
     FAILED = "FAILED"
@@ -63,14 +65,22 @@ TRANSITIONS = {
     WorkflowState.CART_UPDATED: {WorkflowState.CART_VERIFIED, WorkflowState.FAILED},
     WorkflowState.CART_VERIFIED: {
         WorkflowState.AWAITING_ORDER_APPROVAL,
-        # You finished in the Swiggy app and a read-only lookup found that order. This app
-        # sent no checkout, so there is no order approval or submission to pass through.
-        WorkflowState.ORDER_CONFIRMED,
+        # Finish in the Swiggy app instead of paying here.
+        WorkflowState.AWAITING_APP_ORDER,
         WorkflowState.FAILED,
         WorkflowState.CANCELLED,
     },
     WorkflowState.AWAITING_ORDER_APPROVAL: {
         WorkflowState.ORDER_SUBMITTED,
+        WorkflowState.CANCELLED,
+        WorkflowState.FAILED,
+    },
+    WorkflowState.AWAITING_APP_ORDER: {
+        # A read-only lookup found the order you placed in the Swiggy app. This app sent no
+        # checkout, so there is no order approval or submission to pass through.
+        WorkflowState.ORDER_CONFIRMED,
+        # You changed your mind and pay here after all (only once no app order is found).
+        WorkflowState.CART_VERIFIED,
         WorkflowState.CANCELLED,
         WorkflowState.FAILED,
     },
@@ -106,6 +116,7 @@ _FORWARD = [
     WorkflowState.PRODUCTS_CONFIRMED,
     WorkflowState.CART_UPDATED,
     WorkflowState.CART_VERIFIED,
+    WorkflowState.AWAITING_APP_ORDER,
     WorkflowState.AWAITING_ORDER_APPROVAL,
 ]
 
