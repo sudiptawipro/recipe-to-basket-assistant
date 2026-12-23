@@ -106,6 +106,7 @@ class GeminiRecipeProvider(RecipeProvider):
             "ordered cooking instructions. Do not include nutrition or medical claims."
         )
         started = time.perf_counter()
+        exchange = events.log_query("Write the recipe", self._model, request)
         response = await asyncio.to_thread(
             self._client.models.generate_content,
             model=self._model,
@@ -115,6 +116,7 @@ class GeminiRecipeProvider(RecipeProvider):
             ),
         )
         latency = round((time.perf_counter() - started) * 1000)
+        exchange["reply"] = response.text or ""
         try:
             if not response.text:
                 raise ValueError("Recipe provider returned an empty response")

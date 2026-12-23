@@ -51,6 +51,7 @@
   const TOOL_NAMES: Record<string, [string, string | null]> = {
     calculate_missing_ingredients: ["Work out what to buy", null],
     get_pantry: ["Read your pantry", null],
+    calculate_basket_cost: ["Work out packs and cost", null],
     scale_recipe: ["Scale the recipe", null],
     normalise_ingredients: ["Tidy ingredient names", null],
     retailer_search_products: ["Search Swiggy products", "search_products"],
@@ -68,6 +69,7 @@
   // Why the backend's own step code calls each tool (the AI model doesn't choose these).
   const TOOL_WHY: Record<string, string> = {
     calculate_missing_ingredients: "to work out what to buy after your pantry answers",
+    calculate_basket_cost: "to work out how many packs you need and what they cost",
     get_pantry: "to read the staples you keep and what you have for this recipe",
     scale_recipe: "to fit the recipe to your servings",
     normalise_ingredients: "to tidy ingredient names before searching",

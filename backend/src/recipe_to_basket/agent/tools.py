@@ -2,7 +2,7 @@ import asyncio
 import inspect
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from time import perf_counter
 from typing import Any, Protocol
@@ -20,6 +20,8 @@ from recipe_to_basket.domain.ingredients import (
     scale_recipe,
 )
 from recipe_to_basket.domain.products import (
+    BasketCost,
+    BasketLine,
     IngredientProductResults,
     OrderResult,
     PaymentOption,
@@ -27,6 +29,7 @@ from recipe_to_basket.domain.products import (
     ProductCandidate,
     RetailerCart,
     RetailerCartItem,
+    basket_cost,
 )
 from recipe_to_basket.domain.recipes import Ingredient, Recipe
 from recipe_to_basket.integrations.retailers import RetailerAdapter
@@ -38,6 +41,11 @@ class ToolDeniedError(Exception):
 
 class ToolLimitError(Exception):
     """Harness execution limit has been reached."""
+
+
+class ToolInputError(ValueError):
+    """The arguments fit the schema but name something that does not exist. The message goes
+    to the model, so it says what to use instead."""
 
 
 # Failures worth one more try: the shop was slow or the connection dropped.
@@ -77,9 +85,20 @@ class ToolSpec:
     bind: Callable[[BaseModel], dict[str, Any]] | None = None
 
 
+def explain_invalid(error: ValidationError) -> str:
+    """Which arguments are wrong and why, in words the model can act on."""
+    problems = []
+    for item in error.errors()[:4]:
+        where = ".".join(str(part) for part in item["loc"]) or "arguments"
+        problems.append(f"{where}: {item['msg']}")
+    more = len(error.errors()) - len(problems)
+    return "; ".join(problems) + (f"; and {more} more" if more > 0 else "")
+
+
 class ToolRegistry:
-    def __init__(self) -> None:
+    def __init__(self, session: "SessionView | None" = None) -> None:
         self._tools: dict[str, ToolSpec] = {}
+        self.session = session
 
     def register(self, tool: ToolSpec) -> None:
         if tool.name in self._tools:
@@ -302,6 +321,13 @@ class Harness:
         )
         finish_text = json.dumps(finish.model_json_schema())
         history: list[str] = []
+        exchange: dict[str, Any] = {}
+
+        def note(outcome: str) -> None:
+            """Remember this step: in the next query, and in the saved log."""
+            history.append(f"{said}\n   Result: {outcome}")
+            exchange["result"] = outcome
+
         for step in range(1, max_steps + 1):
             prompt = (
                 f"Goal: {goal}\n\nContext:\n{context}\n\n"
@@ -313,6 +339,7 @@ class Harness:
                 " Reply with one tool call: the tool name and its arguments as a JSON object."
             )
             started = perf_counter()
+            exchange = events.log_query(f"Query {step}", planner.model, prompt)
             try:
                 reply = await asyncio.wait_for(planner.step(prompt), timeout=30)
             except Exception as error:  # noqa: BLE001 - any planner failure ends the loop
@@ -324,10 +351,12 @@ class Harness:
                     duration_ms=round((perf_counter() - started) * 1000),
                     detail={"model": planner.model, "error": type(error).__name__},
                 )
+                exchange["result"] = f"The model call failed ({type(error).__name__}); loop ended."
                 return AgentOutcome(
                     finished=False, steps=step, reason=f"model failed ({type(error).__name__})"
                 )
             latency = round((perf_counter() - started) * 1000)
+            exchange["reply"] = reply.text
             try:
                 request = AgentStep.model_validate_json(reply.text)
                 arguments = json.loads(request.arguments_json or "{}")
@@ -337,9 +366,18 @@ class Harness:
                 self._model_event(
                     planner, step, prompt, reply, latency, f"Reply did not fit AgentStep: {error}"
                 )
-                history.append(f"{step}. Your reply was not valid JSON for AgentStep. Reply again.")
+                said = f"{step}. Your reply: {reply.text[:300]}"
+                note(
+                    "Your reply was not valid JSON for AgentStep. Reply again with thought, tool "
+                    "and arguments_json, where arguments_json is a JSON object written as text."
+                )
                 continue
             self._model_event(planner, step, prompt, reply, latency, None)
+            exchange["tool"] = request.tool
+            said = (
+                f"{step}. Your reason: {request.thought}\n"
+                f"   Your call: {request.tool}({json.dumps(arguments)})"
+            )
             events.emit(
                 "agent_step",
                 "model",
@@ -363,10 +401,12 @@ class Harness:
                             "errors": error.errors()[:3],
                         },
                     )
-                    history.append(
-                        f"{step}. finish was refused: arguments did not match its schema."
+                    note(
+                        f"finish was refused: {explain_invalid(error)}. "
+                        "Correct this and call finish again."
                     )
                     continue
+                exchange["result"] = "Final answer accepted; loop ended."
                 return AgentOutcome(finished=True, steps=step, result=result)
             if request.tool not in offered:
                 allowed = ", ".join([*offered, "finish"])
@@ -378,12 +418,16 @@ class Harness:
                     state=state.value,
                     detail={"rule": f"In {state.value} the model may only call {allowed}"},
                 )
-                history.append(f"{step}. {request.tool} was refused: it is not offered now.")
+                note(f"{request.tool} was refused: it is not offered now. Call one of: {allowed}.")
                 continue
             spec = self.registry.spec(request.tool)
             try:
                 asked = model_schema(request.tool).model_validate(arguments)
-            except ValidationError as error:
+                # The harness, not the model, fills in the session's data.
+                payload = spec.bind(asked) if spec.bind else arguments
+            except (ValidationError, ToolInputError) as error:
+                bad_schema = isinstance(error, ValidationError)
+                problem = explain_invalid(error) if bad_schema else str(error)
                 events.emit(
                     "tool_refused",
                     "harness",
@@ -391,30 +435,28 @@ class Harness:
                     status="invalid",
                     state=state.value,
                     detail={
-                        "rule": "Arguments must match the tool's input schema",
-                        "errors": error.errors()[:3],
+                        "rule": "Arguments must match the tool's input schema"
+                        if bad_schema
+                        else "Arguments must name things that exist",
+                        "errors": error.errors()[:3] if bad_schema else [problem],
                     },
                 )
-                history.append(
-                    f"{step}. {request.tool} was refused: arguments did not match its schema."
-                )
+                note(f"{request.tool} was refused: {problem}. Correct this and call it again.")
                 continue
-            # The harness, not the model, fills in the session's data.
-            payload = spec.bind(asked) if spec.bind else arguments
             try:
                 output = await self.call(request.tool, payload, state)
             except ToolLimitError:
+                exchange["result"] = "The tool-call budget is used up; loop ended."
                 return AgentOutcome(finished=False, steps=step, reason="tool-call budget used up")
             except Exception as error:  # noqa: BLE001 - a failed tool is a result the model sees
-                history.append(
-                    f"{step}. {request.tool} failed ({type(error).__name__}"
+                note(
+                    f"{request.tool} failed ({type(error).__name__}"
                     + (" even after a retry" if isinstance(error, RETRYABLE_ERRORS) else "")
-                    + "). Try another step, or finish with what you have."
+                    + f"): {events.mask(str(error))} "
+                    "Try another step, or finish with what you have."
                 )
                 continue
-            history.append(
-                f"{step}. {request.tool}({json.dumps(arguments)}) returned:\n{summarise(request.tool, output)}"
-            )
+            note(f"{request.tool} returned:\n{summarise(request.tool, output)}")
         return AgentOutcome(finished=False, steps=max_steps, reason="step limit reached")
 
     def _model_event(self, planner, step, prompt, reply, latency, error) -> None:
@@ -489,16 +531,21 @@ class MissingOutput(BaseModel):
 
 
 class SearchItem(BaseModel):
-    ingredient_name: str
-    missing_quantity: Decimal
-    unit: str
-    # What to type into the retailer's search box, when it differs from the ingredient's name
-    # (for example a simpler or regional name). Results stay filed under ingredient_name.
-    query: str | None = Field(default=None, min_length=1, max_length=80)
+    ingredient_name: str = Field(description="The ingredient's name exactly as in the recipe")
+    missing_quantity: Decimal = Field(description="How much to buy, as a number, e.g. 400")
+    unit: str = Field(description="Unit of missing_quantity, e.g. g, ml or piece")
+    # Results stay filed under ingredient_name, whatever was searched.
+    query: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Different words to search for, when the ingredient's own name finds "
+        "nothing suitable: a simpler or regional name, e.g. dhania for coriander",
+    )
 
 
 class SearchInput(BaseModel):
-    items: list[SearchItem]
+    items: list[SearchItem] = Field(description="The ingredients to search for, in one call")
 
 
 class SearchOutput(BaseModel):
@@ -553,6 +600,36 @@ class SessionView:
     recipe: Recipe | None
     pantry: list[PantryItem]
     staples: list[str]
+    # Filled in while products are found: what to buy, and what the shop returned for each
+    # ingredient, by product id. The cost tool reads prices here, never from the model.
+    to_buy: dict[str, SearchItem] = field(default_factory=dict)
+    found: dict[str, dict[str, ProductCandidate]] = field(default_factory=dict)
+
+    def basket_lines(self, ask: "BasketAsk") -> dict[str, Any]:
+        lines = []
+        for pick in ask.picks:
+            need = self.to_buy.get(pick.ingredient_name)
+            if need is None:
+                known = ", ".join(self.to_buy) or "none"
+                raise ToolInputError(
+                    f"'{pick.ingredient_name}' is not an ingredient to buy. Use one of: {known}"
+                )
+            product = self.found.get(pick.ingredient_name, {}).get(pick.retailer_product_id)
+            if product is None:
+                raise ToolInputError(
+                    f"'{pick.retailer_product_id}' is not a product found for "
+                    f"'{pick.ingredient_name}'. Use an id that retailer_search_products returned "
+                    "for that ingredient, or search for it first"
+                )
+            lines.append(
+                BasketLine(
+                    ingredient_name=need.ingredient_name,
+                    missing_quantity=need.missing_quantity,
+                    unit=need.unit,
+                    product=product,
+                )
+            )
+        return {"lines": lines}
 
 
 class PantryView(BaseModel):
@@ -563,7 +640,22 @@ class PantryView(BaseModel):
 
 
 class ScaleAsk(BaseModel):
-    servings: int = Field(ge=1, le=20)
+    servings: int = Field(ge=1, le=20, description="How many people to show amounts for")
+
+
+class BasketPick(BaseModel):
+    ingredient_name: str = Field(description="The ingredient's name exactly as in the recipe")
+    retailer_product_id: str = Field(description="A product id from the search results for it")
+
+
+class BasketAsk(BaseModel):
+    picks: list[BasketPick] = Field(
+        min_length=1, max_length=40, description="The products you are considering"
+    )
+
+
+class BasketInput(BaseModel):
+    lines: list[BasketLine]
 
 
 class FindOrderInput(BaseModel):
@@ -766,7 +858,7 @@ def build_registry(
 ) -> ToolRegistry:
     """Every tool and its rules. With a session, three read-only tools are bound to it, so
     the agent may pick them: the harness fills in the recipe and pantry, the model doesn't."""
-    registry = ToolRegistry()
+    registry = ToolRegistry(session)
     bound = session is not None and session.recipe is not None
     preparation = frozenset(
         {WorkflowState.RECIPE_READY, WorkflowState.INGREDIENTS_AWAITING_CONFIRMATION}
@@ -835,6 +927,21 @@ def build_registry(
                 model_callable=True,
                 description="Reads your pantry: the staples you usually keep, and what you said "
                 "you have for this recipe. Takes no arguments.",
+            )
+        )
+        registry.register(
+            ToolSpec(
+                "calculate_basket_cost",
+                BasketInput,
+                BasketCost,
+                DISCOVERY_STATES,
+                lambda args: basket_cost(args.lines),
+                model_callable=True,
+                description="Works out how many whole packs of each product cover the amount to "
+                "buy, what each line costs and the total. Use it after a search, to compare "
+                "products or check your picks, instead of doing the sums yourself.",
+                model_input=BasketAsk,
+                bind=session.basket_lines,
             )
         )
     if adapter is not None:

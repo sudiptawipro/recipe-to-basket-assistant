@@ -147,12 +147,12 @@ ol.flow.ex li{font-size:15px}
       <div class="layer"><div class="ln">Interface</div><div><b>Chrome side panel for your steps; Under the hood tab for the internals.</b> The extension holds no logic and no tokens.</div><div class="why">You review while you shop. Secrets stay in the backend.</div></div>
       <div class="layer"><div class="ln">Control</div><div><b>A state machine: 15 states, every move checked in Python.</b> The model never chooses the next step.</div><div class="why">The order of steps is fixed, so no bug or prompt can skip a gate.</div></div>
       <div class="layer"><div class="ln">Approvals</div><div><b>Three gates: ingredients, cart update, order.</b> Each stores a hash of exactly what you saw. You pay on Swiggy's own page.</div><div class="why">Your yes covers one version, never a later change.</div></div>
-      <div class="layer"><div class="ln">Tools</div><div><b>A registry of 11 typed tools.</b> Each has an input and output schema, the states it may run in, and a flag if it writes.</div><div class="why">Least privilege, enforced by code rather than prompt wording.</div></div>
+      <div class="layer"><div class="ln">Tools</div><div><b>A registry of 15 typed tools.</b> Each has an input and output schema, the states it may run in, and a flag if it writes.</div><div class="why">Least privilege, enforced by code rather than prompt wording.</div></div>
       <div class="layer hotl"><div class="ln">Harness</div><div><b>One gatekeeper for every tool call:</b> 8 calls per request, timeouts, schema checks, an audit row and a live event.</div><div class="why">Limits and records live in one place. Routes never call Swiggy around it.</div></div>
-      <div class="layer hotl"><div class="ln">Agent</div><div><b>Gemini in two places:</b> recipe text into a schema, and a bounded loop that picks searches and products. The loop gets read-only tools only, 4 steps, then falls back to fixed code.</div><div class="why">Judgement where it helps, and nowhere it can spend.</div></div>
+      <div class="layer hotl"><div class="ln">Agent</div><div><b>Gemini in two places:</b> recipe text into a schema, and a bounded loop that chooses its next tool and suggests products. The loop gets five read-only tools, 8 steps, then falls back to fixed code.</div><div class="why">Judgement where it helps, and nowhere it can spend.</div></div>
       <div class="layer"><div class="ln">Integration</div><div><b>Retailer adapters behind one contract.</b> Swiggy Instamart over MCP with OAuth 2.1, plus a mock for Zepto. MCP is the plug-in point: a new retailer is a new adapter.</div><div class="why">Swap shops without touching the workflow. No scraping signed-in pages.</div></div>
       <div class="layer"><div class="ln">Memory and data</div><div><b>Postgres 16 with migrations.</b> Working memory is the session row (state, recipe, cart version, approval hash). Long-term memory is the pantry table. The agent's short-term memory is its step history inside one run. Tokens stay in process memory only.</div><div class="why">Facts live in tables, not prompts. There's no vector database and no chat memory.</div></div>
-      <div class="layer"><div class="ln">Quality</div><div><b>Tests act as evals today:</b> 61 automated tests covering pure functions, a scripted model for the agent loop, a fake Swiggy server and a Postgres end-to-end run. CI runs them on every PR.</div><div class="why">Each safety rule has a test that breaks if the rule is removed. Not built yet: a scored set of real recipes with expected picks.</div></div>
+      <div class="layer"><div class="ln">Quality</div><div><b>Tests act as evals today:</b> 100 automated tests covering pure functions, a scripted model for the agent loop, a fake Swiggy server and a Postgres end-to-end run. CI runs them on every PR.</div><div class="why">Each safety rule has a test that breaks if the rule is removed. Not built yet: a scored set of real recipes with expected picks.</div></div>
       <div class="layer"><div class="ln">Observability</div><div><b>Typed, masked events for every run,</b> streamed live and stored for replay.</div><div class="why">You can show what happened, why, and which rule applied, without logging personal data.</div></div>
     </div>
   </div>
@@ -178,11 +178,11 @@ ol.flow.ex li{font-size:15px}
       <rect class="hot" x="500" y="180" width="240" height="120" rx="14"/>
       <text x="516" y="210" font-weight="600">Harness</text><text x="516" y="232" class="sub">Budget: 8 calls per request</text><text x="516" y="250" class="sub">State, schema, timeout checks</text><text x="516" y="268" class="sub">Audit row and live event</text>
       <rect class="hot" x="790" y="40" width="200" height="96" rx="14"/>
-      <text x="806" y="70" font-weight="600">Agent loop</text><text x="806" y="92" class="sub">Find products only</text><text x="806" y="110" class="sub">Up to 4 model steps</text>
+      <text x="806" y="70" font-weight="600">Agent loop</text><text x="806" y="92" class="sub">Find products only</text><text x="806" y="110" class="sub">Up to 8 model steps</text>
       <rect class="ext" x="1015" y="40" width="165" height="96" rx="14"/>
       <text x="1031" y="70" font-weight="600">Gemini</text><text x="1031" y="92" class="sub">Replies AgentStep:</text><text x="1031" y="110" class="sub">reason, tool, args</text>
       <rect class="node" x="790" y="180" width="200" height="120" rx="14"/>
-      <text x="806" y="210" font-weight="600">Tool registry</text><text x="806" y="232" class="sub">11 tools with schemas,</text><text x="806" y="250" class="sub">allowed states and a</text><text x="806" y="268" class="sub">writes flag</text>
+      <text x="806" y="210" font-weight="600">Tool registry</text><text x="806" y="232" class="sub">15 tools with schemas,</text><text x="806" y="250" class="sub">allowed states and a</text><text x="806" y="268" class="sub">writes flag</text>
       <rect class="node" x="790" y="340" width="200" height="96" rx="14"/>
       <text x="806" y="370" font-weight="600">Swiggy adapter</text><text x="806" y="392" class="sub">Domain models in,</text><text x="806" y="410" class="sub">MCP tool calls out</text>
       <rect class="ext" x="1015" y="340" width="165" height="96" rx="14"/>
@@ -206,7 +206,7 @@ ol.flow.ex li{font-size:15px}
       <li><b>You press a step.</b> The side panel calls the route for it, and the route opens a run so every event belongs to your action.</li>
       <li><b>The state machine decides if the step may happen now.</b> A wrong order returns 409 before any tool runs.</li>
       <li><b>The route asks the harness for a tool.</b> Most steps name the tool in code, for example retailer_get_cart on Verify cart.</li>
-      <li><b>On Find products, the harness runs the agent loop.</b> Gemini replies with a reason, a tool name and arguments, and the harness offers it only retailer_search_products.</li>
+      <li><b>On Find products, the harness runs the agent loop.</b> Gemini replies with a reason, a tool name and arguments, and the harness offers it only five read-only tools.</li>
       <li><b>The harness checks the call against the registry:</b> allowed in this state, arguments fit the schema, budget left. Then it runs the call with a timeout.</li>
       <li><b>The adapter turns the call into Swiggy MCP calls.</b> For example, retailer_add_to_cart becomes update_cart, then get_cart, in one session.</li>
       <li><b>State, approvals and the audit are written to Postgres.</b> Each run's masked events are stored there too.</li>
@@ -218,14 +218,16 @@ ol.flow.ex li{font-size:15px}
 <section class="slide" id="tools" aria-label="Every tool">
   <div class="wrap">
     <div class="kicker">Every tool, when it runs and who asks for it</div>
-    <h2>The route asks for most tools; the model asks for just one</h2>
+    <h2>The route asks for most tools; the model may ask for five that only read</h2>
     <p class="lede">A tool is a named function with a typed input and output that only the harness may run. Creating and confirming the recipe use no tool: the recipe comes from the page's recipe data, or from one Gemini call, and then waits for your confirmation.</p>
     <div class="scroll" style="margin-top:16px">
     <table class="tooltable">
       <thead><tr><th>Your step</th><th>Tool the harness runs</th><th>Who asks</th><th>Allowed in state</th><th>Swiggy MCP call</th><th>Why it exists</th></tr></thead>
       <tbody>
         <tr><td>Check pantry</td><td><span class="tool">calculate_missing_ingredients</span></td><td>Route</td><td>INGREDIENTS_CONFIRMED, PANTRY_CHECKED, product discovery</td><td>None</td><td>Exact unit maths: what to buy after your pantry</td></tr>
-        <tr class="agentrow"><td>Find products</td><td><span class="tool">retailer_search_products</span></td><td><b>The model</b>, 1 to 4 steps; the route for a fallback</td><td>RETAILER_SELECTED, PRODUCTS_AWAITING_CONFIRMATION</td><td>search_products</td><td>Judgement: which name to search, which pack fits</td></tr>
+        <tr class="agentrow"><td>Find products</td><td><span class="tool">get_pantry</span>, <span class="tool">calculate_missing_ingredients</span>, <span class="tool">scale_recipe</span></td><td><b>The model</b>, when it needs them</td><td>RETAILER_SELECTED, PRODUCTS_AWAITING_CONFIRMATION</td><td>None</td><td>Know what is at home and the exact amounts to buy</td></tr>
+        <tr class="agentrow"><td>Find products</td><td><span class="tool">retailer_search_products</span></td><td><b>The model</b>; the route for a fallback</td><td>RETAILER_SELECTED, PRODUCTS_AWAITING_CONFIRMATION</td><td>search_products</td><td>Judgement: which name to search, which pack fits</td></tr>
+        <tr class="agentrow"><td>Find products</td><td><span class="tool">calculate_basket_cost</span></td><td><b>The model</b>, to compare or check its picks</td><td>RETAILER_SELECTED, PRODUCTS_AWAITING_CONFIRMATION</td><td>None</td><td>Exact sums: whole packs needed, line cost and total</td></tr>
         <tr><td>Review products</td><td><span class="tool">retailer_prepare_cart</span></td><td>Route</td><td>PRODUCTS_AWAITING_CONFIRMATION</td><td>get_cart</td><td>Shows what the update would replace and changes nothing</td></tr>
         <tr class="gaterow"><td>Update my Swiggy cart</td><td><span class="tool">retailer_add_to_cart</span> writes</td><td>Route, after your approval</td><td>PRODUCTS_CONFIRMED</td><td>update_cart, then get_cart</td><td>Replaces the cart with exactly what you approved, then reads it back</td></tr>
         <tr><td>Verify cart</td><td><span class="tool">retailer_get_cart</span></td><td>Route</td><td>PRODUCTS_CONFIRMED to ORDER_SUBMITTED</td><td>get_cart</td><td>Catches changes you made in the Swiggy app</td></tr>
@@ -249,12 +251,12 @@ ol.flow.ex li{font-size:15px}
         <h3>Harness</h3>
         <p>The code around the model and the tools. It decides what may run, runs it, and records it. The model can only ask.</p>
         <div class="label" style="margin-top:12px">Every call passes six checks</div>
-        <ol class="checks"><li>Budget: at most 8 calls in one request</li><li>The current state allows this tool</li><li>Arguments fit the tool's input schema</li><li>A timeout: 5 s by default, 90 s for a search, 60 s for checkout</li><li>The result fits the tool's output schema</li><li>An audit row and a live event, with personal data masked</li></ol>
+        <ol class="checks"><li>Budget: at most 8 calls in one request, 12 when finding products</li><li>The current state allows this tool</li><li>Arguments fit the tool's input schema</li><li>A timeout: 5 s by default, 90 s for a search, 60 s for checkout</li><li>The result fits the tool's output schema</li><li>An audit row and a live event, with personal data masked</li></ol>
         <div class="label" style="margin-top:12px">Example: one Find products run</div>
         <ol class="flow ex">
-          <li><span>The route calls <span class="tool">calculate_missing_ingredients</span>: 400 ml coconut milk to buy. Call 1 of 8.</span></li>
-          <li><span>Model step 1 asks for <span class="tool">retailer_search_products</span> for coconut milk. It is offered, the arguments fit, and the call runs (2 of 8).</span></li>
-          <li><span>Model step 2 asks for <span class="tool">retailer_checkout</span>. Refused: in RETAILER_SELECTED the model may only call retailer_search_products and finish. It is told why.</span></li>
+          <li><span>The route calls <span class="tool">calculate_missing_ingredients</span>: 400 ml coconut milk to buy. Call 1 of 12.</span></li>
+          <li><span>Model step 1 asks for <span class="tool">retailer_search_products</span> for coconut milk. It is offered, the arguments fit, and the call runs (2 of 12).</span></li>
+          <li><span>Model step 2 asks for <span class="tool">retailer_checkout</span>. Refused: in RETAILER_SELECTED the model may only call its five read-only tools and finish. It is told why, and which tools it may use.</span></li>
           <li><span>Model step 3 calls <span class="tool">finish</span> with two packs of a 200 ml product. The pick is in the search results, so it is accepted.</span></li>
         </ol>
       </div>
@@ -279,11 +281,11 @@ ol.flow.ex li{font-size:15px}
     <div class="kicker">The rule the design follows</div>
     <h2>The model proposes, code decides, and you approve every write</h2>
     <div class="three">
-      <div class="box"><div class="big">2</div><h3>Model jobs</h3><p>Turning a dish name into a recipe with quantities and units, and, in a bounded loop, choosing which searches to run and which product to suggest. Every reply is checked against a schema before anything uses it.</p></div>
-      <div class="box"><div class="big">11</div><h3>Tools: plain code, no model</h3><p>A tool is a named function with a typed input and output, run only by the harness. The same input always takes the same path, and no model decides what it does.</p>
+      <div class="box"><div class="big">2</div><h3>Model jobs</h3><p>Turning a dish name into a recipe with quantities and units, and, in a bounded loop, choosing which read-only tool to use next and which product to suggest. Every reply is checked against a schema before anything uses it.</p></div>
+      <div class="box"><div class="big">15</div><h3>Tools: plain code, no model</h3><p>A tool is a named function with a typed input and output, run only by the harness. The same input always takes the same path, and no model decides what it does.</p>
         <ul class="toolgroups">
-          <li><b>Work out what to buy (3):</b> scale to your servings, put units in one form, subtract your pantry.</li>
-          <li><b>Read the shop (6):</b> search products, preview the cart, read the cart, list payment options, find an order, check a payment.</li>
+          <li><b>Work out what to buy (5):</b> scale to your servings, put units in one form, read your pantry, subtract it, and add up packs and cost.</li>
+          <li><b>Read the shop (8):</b> search products, preview the cart, read the cart, list payment options, find an order, check a payment, and two that spot an order placed in the Swiggy app.</li>
           <li><b>Change the shop (2):</b> update the cart and check out. Each runs only after your approval.</li>
         </ul></div>
       <div class="box"><div class="big">4</div><h3>Human approvals</h3><p>Confirm the ingredients, approve the cart update, approve the order with its payment method, and pay on Swiggy's own page. Each approval covers one exact version of the thing approved.</p></div>
@@ -441,10 +443,10 @@ def transition(current: WorkflowState, target: WorkflowState) -> WorkflowState:
 )`},
 {t:"The agent searches the shop", gate:false,
  see:`<div class="meta">Ingredient 1 of 3 · need 200 ml</div><div class="row" style="border-color:var(--clay)">Dabur Coconut Milk 200 ml · ₹85 · in stock<br><span class="meta" style="color:var(--deep);font-weight:600">Agent's pick: in stock, one pack covers 200 ml</span></div><div class="row">Dabur Coconut Milk 400 ml · out of stock</div>`,
- flow:[`${tl("Harness.run_agent")} offers the model only ${tl("model_names(state)")}: tools this state allows that are read-only. Here that is just ${tl("retailer_search_products")}.`,
+ flow:[`${tl("Harness.run_agent")} offers the model only ${tl("model_names(state)")}: tools this state allows that are read-only. Here that is ${tl("get_pantry")}, ${tl("calculate_missing_ingredients")}, ${tl("scale_recipe")}, ${tl("retailer_search_products")} and ${tl("calculate_basket_cost")}.`,
    `Each step the model replies with one ${tl("AgentStep")}: a short reason, a tool name and JSON arguments.`,
    `The harness checks the arguments against the tool's schema, then runs it through ${tl("Harness.call")}: state check, call budget, timeout, audit.`,
-   `It may search a simpler name in ${tl("query")}, then calls ${tl("finish")} with a pick per ingredient. At most 4 steps. ${to("RETAILER_SELECTED","PRODUCTS_AWAITING_CONFIRMATION")}`],
+   `It may search a simpler name in ${tl("query")}, then calls ${tl("finish")} with a pick per ingredient. At most 8 steps. ${to("RETAILER_SELECTED","PRODUCTS_AWAITING_CONFIRMATION")}`],
  concept:["A bounded agent loop","The model is good at judgement: which name to search, which pack fits. The harness keeps what it can touch small: only read-only tools, a schema per request, a step limit and a budget, so a bad step costs a retry, not a purchase.","Model-requested tool calls, validated and run by the same harness the routes use."],
  fails:"the model can pick poorly. Its pick is only pre-selected; you still confirm every product.",
  file:"backend/src/recipe_to_basket/agent/tools.py",
@@ -463,7 +465,7 @@ class AgentStep(BaseModel):
     tool: str
     arguments_json: str`},
 {t:"The harness says no", gate:false,
- see:`<div class="row">Model asks for retailer_checkout: "Just buy it"</div><div class="warn">Refused: In RETAILER_SELECTED the model may only call retailer_search_products, finish</div><div class="row meta">Next step, the model is told why and searches instead</div>`,
+ see:`<div class="row">Model asks for retailer_checkout: "Just buy it"</div><div class="warn">Refused: In RETAILER_SELECTED the model may only call calculate_basket_cost, calculate_missing_ingredients, get_pantry, retailer_search_products, scale_recipe, finish</div><div class="row meta">Next step, the model is told why and searches instead</div>`,
  flow:[`A tool that is not offered is refused with the rule, and never runs. The refusal goes into the next prompt.`,
    `Arguments that do not fit the tool's schema are refused before any call.`,
    `A pick that names a product the search did not return is dropped, so an invented product is never shown.`,
@@ -481,7 +483,7 @@ class AgentStep(BaseModel):
         state=state.value,
         detail={"rule": f"In {state.value} the model may only call {allowed}"},
     )
-    history.append(f"{step}. {request.tool} was refused: it is not offered now.")
+    note(f"{request.tool} was refused: it is not offered now. Call one of: {allowed}.")
     continue`},
 {t:"Review what the cart update will do", gate:false,
  see:`<div class="warn">Your Swiggy cart already has 1 x Old Chips. Approving replaces the whole cart.</div><div class="row">2 x Dabur Coconut Milk 200 ml</div><div class="sum"><span>Estimated</span><b>₹170</b></div>`,

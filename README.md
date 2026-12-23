@@ -6,6 +6,26 @@ A user describes a dish (for example, “chicken Thai green curry for four”) o
 
 This is also a practical learning project for building an **agentic application with a controlled agent harness**. Each product feature teaches a concept: structured LLM output, tools, state, MCP, workflow orchestration, verification, and human approval.
 
+## The agent and its tools
+
+When you press **Find products**, the AI model works in a loop. Each query carries the goal and everything so far: its earlier reasons, tool calls and results. It replies with one tool call, the backend checks and runs it, and the result goes into the next query, until the model calls `finish`. It gets at most 8 steps.
+
+The model can choose these five tools. All of them only read:
+
+| Tool | What it does | Why the model needs it |
+|---|---|---|
+| `get_pantry` | Reads what you keep at home and what you have for this recipe | It cannot know your kitchen |
+| `calculate_missing_ingredients` | Subtracts what you have from the recipe | Exact unit maths |
+| `scale_recipe` | Shows the amounts for another number of servings | Exact maths |
+| `retailer_search_products` | Finds products, packs, prices and stock in the shop | It would invent live prices |
+| `calculate_basket_cost` | Works out whole packs, line costs and the total | Exact maths |
+
+Changing the cart and placing an order are never offered to the model. They run only after you approve them.
+
+**See the reasoning:** press **Under the hood** in the side panel header.
+
+**LLM logs:** every full conversation (query, LLM response, tool call, result) is saved in `llm-logs/`, one file per basket. Each file starts its product search with the tools the agent asked for, in order. Emails, phone numbers and keys are removed, but read a file before you commit it: it lists your recipe and pantry items.
+
 ## Start here
 
 1. **[Product brief](docs/PRODUCT_BRIEF.md)** — what we are building, for whom, and what is in/out of scope.

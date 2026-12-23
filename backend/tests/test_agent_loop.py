@@ -204,7 +204,7 @@ def test_a_failing_model_falls_back_to_the_fixed_pipeline(client, monkeypatch) -
 
 def test_the_step_limit_ends_the_loop(client, monkeypatch) -> None:
     groups, run = _search(client, monkeypatch, "agent-5", ScriptedPlanner([]))
-    assert sum(e["kind"] == "agent_step" for e in run) == 6
+    assert sum(e["kind"] == "agent_step" for e in run) == 8
     fallback = next(e for e in run if e["kind"] == "fallback")
     assert fallback["detail"]["reason"] == "step limit reached"
     assert fallback["detail"]["ingredients"] == []  # already searched, nothing to fill
@@ -258,13 +258,14 @@ def test_the_agent_reads_the_pantry_and_works_out_what_to_buy(client, monkeypatc
     groups, run = _search(client, monkeypatch, "agent-7", planner)
     offered = next(e for e in run if e["kind"] == "tool_list")["detail"]
     assert offered["offered"] == [
+        "calculate_basket_cost",
         "calculate_missing_ingredients",
         "get_pantry",
         "retailer_search_products",
         "scale_recipe",
     ]
     assert {"retailer_add_to_cart", "retailer_checkout"} <= set(offered["writes_kept"])
-    assert offered["max_steps"] == 6
+    assert offered["max_steps"] == 8
     steps = [(e["name"], e["detail"]["thought"]) for e in run if e["kind"] == "agent_step"]
     assert steps[0] == ("get_pantry", "Check what is at home first")
     # The agent chose these; the harness ran each one through its checks.
@@ -397,3 +398,109 @@ def test_the_tool_list_marks_what_the_agent_may_pick(client) -> None:
     assert tools["retailer_search_products"]["agent_may_pick"]
     assert not tools["retailer_add_to_cart"]["agent_may_pick"]
     assert not tools["retailer_checkout"]["agent_may_pick"]
+
+
+def _product_id(prompt: str) -> str:
+    return re.search(r"coconut milk: (\S+) \|", prompt).group(1)
+
+
+def test_the_agent_checks_packs_and_cost_with_a_tool(client, monkeypatch) -> None:
+    def cost(product_id: str | None = None) -> Callable[[str], str]:
+        return lambda prompt: call(
+            "calculate_basket_cost",
+            {
+                "picks": [
+                    {
+                        "ingredient_name": "coconut milk",
+                        "retailer_product_id": product_id or _product_id(prompt),
+                    }
+                ]
+            },
+            "Work out the packs",
+        )
+
+    planner = ScriptedPlanner(
+        [
+            call("retailer_search_products", {"items": [COCONUT]}, "Search the shop"),
+            cost("made-up-id"),
+            cost(),
+            pick_first,
+        ]
+    )
+    groups, run = _search(client, monkeypatch, "agent-cost", planner)
+    # An invented product is refused, and the model is told what to use instead.
+    assert "calculate_basket_cost was refused: 'made-up-id' is not a product" in planner.prompts[2]
+    chosen = next(
+        c
+        for c in groups[0]["candidates"]
+        if c["retailer_product_id"] == _product_id(planner.prompts[1])
+    )
+    total = Decimal(chosen["unit_price"]) * chosen["recommended_quantity"]
+    assert f"Total: Rs {total}" in planner.prompts[3]
+    assert _stage_tools(run)[-1] == "calculate_basket_cost"
+
+
+def test_each_query_carries_the_reasons_calls_and_clear_errors(client, monkeypatch) -> None:
+    planner = ScriptedPlanner(
+        [
+            call("retailer_search_products", {"items": [{"ingredient_name": "x"}]}, "First try"),
+            call("retailer_search_products", {"items": [COCONUT]}, "Second try"),
+            pick_first,
+        ]
+    )
+    _search(client, monkeypatch, "agent-memory", planner)
+    assert "items.0.missing_quantity: Field required" in planner.prompts[1]
+    last = planner.prompts[2]
+    assert last.index("Your reason: First try") < last.index("Your reason: Second try")
+    assert '"ingredient_name": "x"' in last  # the refused call is remembered too
+
+
+def test_the_full_conversation_is_saved_without_private_details(
+    client, monkeypatch, tmp_path
+) -> None:
+    from recipe_to_basket.config import settings
+
+    monkeypatch.setattr(settings, "llm_log_dir", str(tmp_path))
+    planner = ScriptedPlanner(
+        [
+            call(
+                "retailer_search_products",
+                {"items": [COCONUT]},
+                "Ask me@example.com or +91 98765 43210",
+            ),
+            pick_first,
+        ]
+    )
+    _search(client, monkeypatch, "agent-log", planner)
+    (path,) = tmp_path.iterdir()
+    text = path.read_text()
+    assert "in order: `retailer_search_products`, `finish`" in text
+    assert "### Query 1" in text and "### Query 2" in text
+    assert "Goal: Suggest one product" in text  # the query is whole, not shortened
+    assert "Final answer accepted" in text
+    assert "me@example.com" not in text and "98765" not in text
+
+
+def test_basket_cost_says_when_a_pack_count_is_a_guess() -> None:
+    from recipe_to_basket.domain.products import BasketLine, ProductCandidate, basket_cost
+
+    def line(pack_unit: str, need: int, unit: str) -> BasketLine:
+        product = ProductCandidate(
+            retailer="zepto",
+            retailer_product_id="p1",
+            ingredient_name="stock",
+            display_name="Stock",
+            pack_quantity=200,
+            pack_unit=pack_unit,
+            available=True,
+            confidence=1,
+            reason="",
+            unit_price="82.50",
+        )
+        return BasketLine(
+            ingredient_name="stock", missing_quantity=need, unit=unit, product=product
+        )
+
+    cost = basket_cost([line("ml", 500, "ml"), line("g", 2, "piece")])
+    assert [(item.packs, item.note is None) for item in cost.lines] == [(3, True), (1, False)]
+    assert cost.total == Decimal("330.00")

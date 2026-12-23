@@ -27,6 +27,7 @@ from recipe_to_basket.agent import events
 from recipe_to_basket.agent.tools import (
     Harness,
     PantryView,
+    SearchItem,
     SessionView,
     ToolDeniedError,
     ToolLimitError,
@@ -43,6 +44,7 @@ from recipe_to_basket.domain.ingredients import (
 )
 from recipe_to_basket.domain.matching import match_score, simpler_query
 from recipe_to_basket.domain.products import (
+    BasketCost,
     CartSelection,
     IngredientProductResults,
     OrderResult,
@@ -62,6 +64,7 @@ from recipe_to_basket.integrations.swiggy_adapter import SwiggyInstamartAdapter
 from recipe_to_basket.integrations.swiggy_mcp import SwiggyError, swiggy_mcp
 from recipe_to_basket.persistence.audit import make_tool_audit_sink
 from recipe_to_basket.persistence.database import engine, get_db
+from recipe_to_basket.persistence.llm_log import write_llm_log
 from recipe_to_basket.persistence.models import (
     AgentRunRow,
     ApprovalEventRow,
@@ -185,6 +188,7 @@ class RunMiddleware:
             )
             events.stop(token)
             await run_in_threadpool(store_run, recorder, outcome)
+            await run_in_threadpool(write_llm_log, recorder)
 
 
 app.add_middleware(RunMiddleware)
@@ -245,7 +249,7 @@ MAX_TOOL_CALLS_PER_REQUEST = 8
 # Finding products lets the agent read the pantry and work out what to buy before it searches,
 # so that one request gets a larger budget. Retries count against it too.
 MAX_TOOL_CALLS_AGENT_SEARCH = 12
-AGENT_MAX_STEPS = 6
+AGENT_MAX_STEPS = 8
 
 
 class SwiggyAddress(BaseModel):
@@ -861,10 +865,10 @@ class ProductSearchRequest(BaseModel):
 
 
 class ProductPick(BaseModel):
-    ingredient_name: str
-    retailer_product_id: str
-    packs: int = Field(ge=1, le=50)
-    reason: str = Field(max_length=240)
+    ingredient_name: str = Field(description="The ingredient's name exactly as in the recipe")
+    retailer_product_id: str = Field(description="A product id from the search results for it")
+    packs: int = Field(ge=1, le=50, description="How many packs to buy")
+    reason: str = Field(max_length=240, description="Why this product, in one short sentence")
 
 
 class ProductPicks(BaseModel):
@@ -880,7 +884,8 @@ AGENT_SEARCH_GOAL = (
     "exact amounts to buy. Then call retailer_search_products for those ingredients only; you "
     "may search several in one call. If an ingredient has no suitable match, search again with "
     "a simpler or more common name in the query field, keeping its ingredient_name. Prefer "
-    "in-stock products whose pack covers the amount for the least spend. Call a tool only when "
+    "in-stock products whose pack covers the amount for the least spend; calculate_basket_cost "
+    "works out the packs and the cost, so do not do those sums yourself. Call a tool only when "
     "you need what it returns. Then call finish with a pick for every ingredient you found a "
     "product for, using a retailer_product_id from the results and the number of packs to buy."
 )
@@ -951,7 +956,10 @@ async def _search_with_agent(
     """Product discovery as a bounded agent loop, with the fixed pipeline filling any gap."""
     state = WorkflowState(session.state)
     wanted = {item["ingredient_name"]: item for item in searchable}
-    found: dict[str, dict[str, ProductCandidate]] = {name: {} for name in wanted}
+    view = harness.registry.session  # calculate_basket_cost reads the same results
+    view.to_buy.update({name: SearchItem(**item) for name, item in wanted.items()})
+    found = view.found
+    found.update({name: {} for name in wanted})
     searched: set[str] = set()
 
     def summarise(tool: str, output: BaseModel) -> str:
@@ -966,6 +974,15 @@ async def _search_with_agent(
             return f"For {output.servings} servings: " + "; ".join(
                 f"{item.name} {item.quantity or ''} {item.unit or ''}".strip()
                 for item in output.ingredients
+            )
+        if isinstance(output, BasketCost):
+            return (
+                "\n".join(
+                    f"{line.ingredient_name}: {line.packs} x {line.retailer_product_id} = "
+                    f"Rs {line.line_total}" + (f" ({line.note})" if line.note else "")
+                    for line in output.lines
+                )
+                + f"\nTotal: Rs {output.total}"
             )
         if tool == "calculate_missing_ingredients":
             to_buy = [

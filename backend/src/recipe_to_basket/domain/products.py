@@ -142,7 +142,7 @@ def rank_product_candidates(
         )
         compatible = pack_in_required_unit is not None and pack_in_required_unit > 0
         if compatible:
-            packs = min(50, max(1, math.ceil(need / pack_in_required_unit)))
+            packs = _packs(need, pack_in_required_unit)
             excess = pack_in_required_unit * packs - need
             spend = candidate.unit_price * packs
         else:
@@ -160,6 +160,61 @@ def rank_product_candidates(
         ranked.append(((not candidate.available, -score, not compatible, spend, excess), updated))
     ranked.sort(key=lambda row: row[0])
     return [candidate for _, candidate in ranked[:limit]]
+
+
+def _packs(need: Decimal, pack: Decimal) -> int:
+    """Whole packs that cover the need, within the 1 to 50 a cart line allows."""
+    return min(50, max(1, math.ceil(need / pack)))
+
+
+class BasketLine(BaseModel):
+    """One product the agent is considering for one ingredient, and the amount needed."""
+
+    ingredient_name: str
+    missing_quantity: Decimal
+    unit: str
+    product: ProductCandidate
+
+
+class BasketLineCost(BaseModel):
+    ingredient_name: str
+    retailer_product_id: str
+    packs: int
+    line_total: Decimal
+    # Said when the pack count is a guess or falls short, so nobody reads it as exact.
+    note: str | None = None
+
+
+class BasketCost(BaseModel):
+    lines: list[BasketLineCost]
+    total: Decimal
+
+
+def basket_cost(lines: list[BasketLine]) -> BasketCost:
+    """Whole packs needed for each line, what each costs, and the total."""
+    costs = []
+    for line in lines:
+        need, pack = _fit(line.product, line.ingredient_name, line.missing_quantity, line.unit)
+        note = None
+        if pack is None or pack <= 0:
+            packs = 1
+            note = f"sold by {line.product.pack_unit}, needed in {line.unit}: 1 pack assumed"
+        else:
+            packs = _packs(need, pack)
+            if pack * packs < need:
+                note = f"{packs} packs is the most allowed and does not cover the amount"
+        if not line.product.available:
+            note = "out of stock" + (f"; {note}" if note else "")
+        costs.append(
+            BasketLineCost(
+                ingredient_name=line.ingredient_name,
+                retailer_product_id=line.product.retailer_product_id,
+                packs=packs,
+                line_total=line.product.unit_price * packs,
+                note=note,
+            )
+        )
+    return BasketCost(lines=costs, total=sum((c.line_total for c in costs), Decimal(0)))
 
 
 def _fit(

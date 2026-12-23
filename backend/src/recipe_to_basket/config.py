@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     # "agent": the model picks products through the bounded agent loop when a key is set.
     # "fixed": the deterministic pipeline only. The demo can switch back without code changes.
     agent_mode: str = "agent"
+    # Where full LLM conversations are saved, one Markdown file per basket. Relative to the
+    # repository root; blank turns it off.
+    llm_log_dir: str = "llm-logs"
     database_url: str = "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/recipe_to_basket"
 
     model_config = SettingsConfigDict(

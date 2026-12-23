@@ -141,6 +141,7 @@ class Recorder:
         self.model: str | None = None
         self.started_ms = int(time.time() * 1000)
         self.events: list[AgentEvent] = []
+        self.exchanges: list[dict[str, Any]] = []  # full model queries, for the LLM log
         self.bind: Any = None  # the request's database engine, set by the first user of it
         self.tool_calls = 0
         self.model_calls = 0
@@ -188,6 +189,19 @@ def start(recorder: Recorder) -> contextvars.Token:
 
 def stop(token: contextvars.Token) -> None:
     _current.reset(token)
+
+
+def log_query(title: str, model: str, query: str) -> dict[str, Any]:
+    """Keep one full model query for the LLM log. The caller adds the reply and the result.
+
+    Unlike events, this text is not shortened. It is only written to the local log file, never
+    to the live view or the event table.
+    """
+    exchange: dict[str, Any] = {"title": title, "model": model, "query": query}
+    recorder = _current.get()
+    if recorder is not None:
+        recorder.exchanges.append(exchange)
+    return exchange
 
 
 def emit(kind: EventKind, lane: Lane, name: str, **fields: Any) -> None:
