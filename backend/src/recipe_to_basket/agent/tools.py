@@ -7,6 +7,7 @@ from decimal import Decimal
 from time import perf_counter
 from typing import Any, Protocol
 
+import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from recipe_to_basket.agent import events
@@ -39,6 +40,10 @@ class ToolLimitError(Exception):
     """Harness execution limit has been reached."""
 
 
+# Failures worth one more try: the shop was slow or the connection dropped.
+RETRYABLE_ERRORS: tuple[type[BaseException], ...] = (TimeoutError, httpx.TransportError)
+
+
 class ToolAuditEvent(BaseModel):
     tool_name: str
     status: str
@@ -64,6 +69,12 @@ class ToolSpec:
     writes: bool = False
     # Read-only tools the agent loop may offer to the model. A tool that writes never is.
     model_callable: bool = False
+    # What the model reads when it chooses a tool: one line on what the tool is for.
+    description: str = ""
+    # A smaller input for the model. The harness fills in the rest from the session (the
+    # recipe, what you have), so the model never handles your records or retypes them.
+    model_input: type[BaseModel] | None = None
+    bind: Callable[[BaseModel], dict[str, Any]] | None = None
 
 
 class ToolRegistry:
@@ -121,14 +132,45 @@ class Harness:
         max_calls: int = 8,
         timeout_seconds: float = 5,
         audit_sink: Callable[[ToolAuditEvent], None] | None = None,
+        retries: int = 1,
+        retry_delay: float = 0.5,
     ) -> None:
         self.registry = registry
         self.max_calls = max_calls
         self.timeout_seconds = timeout_seconds
         self.audit_sink = audit_sink
         self.calls = 0
+        # A read that timed out may be tried again. A write never is: whether it happened
+        # has to be looked up first (see the checkout route).
+        self.retries = retries
+        self.retry_delay = retry_delay
 
     async def call(self, name: str, payload: dict[str, Any], state: WorkflowState) -> BaseModel:
+        spec = self.registry.spec(name)
+        attempt = 1
+        while True:
+            try:
+                return await self._attempt(name, payload, state, attempt)
+            except RETRYABLE_ERRORS:
+                safe = spec is not None and not spec.writes
+                if not safe or attempt > self.retries or self.calls >= self.max_calls:
+                    raise
+                attempt += 1
+                await asyncio.sleep(self.retry_delay)
+
+    def _retry_note(self, name: str, error: BaseException, attempt: int) -> str | None:
+        if not isinstance(error, RETRYABLE_ERRORS):
+            return None
+        spec = self.registry.spec(name)
+        if spec is not None and spec.writes:
+            return "Not retried: this tool changes the shop, so what happened is looked up first"
+        if attempt <= self.retries and self.calls < self.max_calls:
+            return f"Read-only, safe to repeat: retrying (try {attempt + 1} of {self.retries + 1})"
+        return "Read-only, but no tries left"
+
+    async def _attempt(
+        self, name: str, payload: dict[str, Any], state: WorkflowState, attempt: int
+    ) -> BaseModel:
         started = perf_counter()
         if self.calls >= self.max_calls:
             events.emit(
@@ -142,13 +184,10 @@ class Harness:
             raise ToolLimitError("Workflow tool-call limit reached")
         self.calls += 1
         lane = "retailer" if name.startswith("retailer_") else "harness"
-        events.emit(
-            "tool_start",
-            lane,
-            name,
-            state=state.value,
-            detail={"input": payload, "call": self.calls, "budget": self.max_calls},
-        )
+        detail: dict[str, Any] = {"input": payload, "call": self.calls, "budget": self.max_calls}
+        if attempt > 1:
+            detail["attempt"] = attempt
+        events.emit("tool_start", lane, name, state=state.value, detail=detail)
         try:
             result = await self.registry.invoke(name, payload, state, self.timeout_seconds)
         except Exception as error:
@@ -173,6 +212,13 @@ class Harness:
                     detail={"rule": f"Not allowed in {state.value}", "allowed": allowed},
                 )
             else:
+                failed: dict[str, Any] = {
+                    "error": type(error).__name__,
+                    "message": str(error)[:200],
+                }
+                note = self._retry_note(name, error, attempt)
+                if note:
+                    failed["retry"] = note
                 events.emit(
                     "tool_end",
                     lane,
@@ -180,11 +226,14 @@ class Harness:
                     status="failed",
                     state=state.value,
                     duration_ms=duration,
-                    detail={"error": type(error).__name__, "message": str(error)[:200]},
+                    detail=failed,
                 )
             raise
         duration = round((perf_counter() - started) * 1000)
         self._audit(ToolAuditEvent(tool_name=name, status="succeeded", duration_ms=duration))
+        done: dict[str, Any] = {"output": result}
+        if attempt > 1:
+            done["attempt"] = attempt
         events.emit(
             "tool_end",
             lane,
@@ -192,7 +241,7 @@ class Harness:
             status="succeeded",
             state=state.value,
             duration_ms=duration,
-            detail={"output": result},
+            detail=done,
         )
         return result
 
@@ -228,9 +277,28 @@ class Harness:
         workflow state, and no approval gate is reachable from here.
         """
         offered = self.registry.model_names(state)
+
+        def model_schema(name: str) -> type[BaseModel]:
+            spec = self.registry.spec(name)
+            return spec.model_input or spec.input_model
+
         tools_text = "\n".join(
-            f"- {name}: arguments {json.dumps(self.registry.spec(name).input_model.model_json_schema())}"
+            f"- {name}: {self.registry.spec(name).description or 'no description'} "
+            f"Arguments: {json.dumps(model_schema(name).model_json_schema())}"
             for name in offered
+        )
+        kept = sorted(self.registry.allowed_names(state) - set(offered))
+        events.emit(
+            "tool_list",
+            "harness",
+            "tools offered",
+            state=state.value,
+            detail={
+                "offered": offered,
+                "kept_from_model": kept,
+                "writes_kept": sorted(spec.name for spec in self.registry.specs() if spec.writes),
+                "max_steps": max_steps,
+            },
         )
         finish_text = json.dumps(finish.model_json_schema())
         history: list[str] = []
@@ -312,8 +380,9 @@ class Harness:
                 )
                 history.append(f"{step}. {request.tool} was refused: it is not offered now.")
                 continue
+            spec = self.registry.spec(request.tool)
             try:
-                self.registry.spec(request.tool).input_model.model_validate(arguments)
+                asked = model_schema(request.tool).model_validate(arguments)
             except ValidationError as error:
                 events.emit(
                     "tool_refused",
@@ -330,10 +399,19 @@ class Harness:
                     f"{step}. {request.tool} was refused: arguments did not match its schema."
                 )
                 continue
+            # The harness, not the model, fills in the session's data.
+            payload = spec.bind(asked) if spec.bind else arguments
             try:
-                output = await self.call(request.tool, arguments, state)
+                output = await self.call(request.tool, payload, state)
             except ToolLimitError:
                 return AgentOutcome(finished=False, steps=step, reason="tool-call budget used up")
+            except Exception as error:  # noqa: BLE001 - a failed tool is a result the model sees
+                history.append(
+                    f"{step}. {request.tool} failed ({type(error).__name__}"
+                    + (" even after a retry" if isinstance(error, RETRYABLE_ERRORS) else "")
+                    + "). Try another step, or finish with what you have."
+                )
+                continue
             history.append(
                 f"{step}. {request.tool}({json.dumps(arguments)}) returned:\n{summarise(request.tool, output)}"
             )
@@ -468,6 +546,26 @@ class OpenOrdersOutput(BaseModel):
     count: int
 
 
+@dataclass(frozen=True)
+class SessionView:
+    """What the session's read-only tools may read: this recipe and what you have."""
+
+    recipe: Recipe | None
+    pantry: list[PantryItem]
+    staples: list[str]
+
+
+class PantryView(BaseModel):
+    # Names you usually keep at home. They are never subtracted on their own.
+    staples: list[str]
+    # What you said you have for this recipe today; this is what is subtracted.
+    have_for_this_recipe: list[PantryItem]
+
+
+class ScaleAsk(BaseModel):
+    servings: int = Field(ge=1, le=20)
+
+
 class FindOrderInput(BaseModel):
     cart: RetailerCart
 
@@ -558,6 +656,8 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
             search,
             timeout_seconds=90,
             model_callable=True,
+            description="Searches the shop for products. Pass the ingredients to buy, each with "
+            "the amount and unit; you may add a simpler query for one with no match.",
         )
     )
     # Prices the selected products without touching the retailer cart.
@@ -661,8 +761,13 @@ def _register_retailer_tools(registry: ToolRegistry, adapter: RetailerAdapter) -
     )
 
 
-def build_registry(adapter: RetailerAdapter | None = None) -> ToolRegistry:
+def build_registry(
+    adapter: RetailerAdapter | None = None, session: SessionView | None = None
+) -> ToolRegistry:
+    """Every tool and its rules. With a session, three read-only tools are bound to it, so
+    the agent may pick them: the harness fills in the recipe and pantry, the model doesn't."""
     registry = ToolRegistry()
+    bound = session is not None and session.recipe is not None
     preparation = frozenset(
         {WorkflowState.RECIPE_READY, WorkflowState.INGREDIENTS_AWAITING_CONFIRMATION}
     )
@@ -671,8 +776,16 @@ def build_registry(adapter: RetailerAdapter | None = None) -> ToolRegistry:
             "scale_recipe",
             ServingInput,
             Recipe,
-            preparation,
+            # Read-only, so it may also run while products are found (it saves nothing).
+            preparation | DISCOVERY_STATES,
             lambda args: scale_recipe(args.recipe, args.servings),
+            model_callable=bound,
+            description="Shows this recipe's ingredients for a different number of servings. "
+            "Read-only: it changes nothing.",
+            model_input=ScaleAsk if bound else None,
+            bind=(lambda ask: {"recipe": session.recipe, "servings": ask.servings})
+            if bound
+            else None,
         )
     )
     registry.register(
@@ -695,8 +808,35 @@ def build_registry(adapter: RetailerAdapter | None = None) -> ToolRegistry:
                     args.ingredients, [] if args.assume_none else args.pantry
                 )
             },
+            model_callable=bound,
+            description="Works out what to buy: this recipe's ingredients minus what you said "
+            "you have for it. Takes no arguments.",
+            model_input=NoInput if bound else None,
+            bind=(
+                lambda _ask: {
+                    "ingredients": session.recipe.ingredients,
+                    "pantry": session.pantry,
+                    "assume_none": False,
+                }
+            )
+            if bound
+            else None,
         )
     )
+    if session is not None:
+        view = PantryView(staples=session.staples, have_for_this_recipe=session.pantry)
+        registry.register(
+            ToolSpec(
+                "get_pantry",
+                NoInput,
+                PantryView,
+                PANTRY_STATES | DISCOVERY_STATES,
+                lambda _args: view,
+                model_callable=True,
+                description="Reads your pantry: the staples you usually keep, and what you said "
+                "you have for this recipe. Takes no arguments.",
+            )
+        )
     if adapter is not None:
         _register_retailer_tools(registry, adapter)
     return registry
