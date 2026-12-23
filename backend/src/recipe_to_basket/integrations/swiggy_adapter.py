@@ -8,6 +8,8 @@ import hashlib
 import re
 from decimal import Decimal, InvalidOperation
 
+import httpx
+
 from recipe_to_basket.domain.products import (
     BillLine,
     OrderResult,
@@ -176,7 +178,8 @@ class SwiggyInstamartAdapter:
             name = gone.get("itemName", "An item") if isinstance(gone, dict) else str(gone)
             notices.append(f"{name} was out of stock and removed.")
         # A reduced quantity shows on its own line in the cart, as that item's note.
-        return self._map_cart(live, extra_notices=notices, fallback_items=items)
+        cart = self._map_cart(live, extra_notices=notices, fallback_items=items)
+        return await self._settle_address(cart, live)
 
     async def get_cart(
         self, cart_version: str, fallback: RetailerCart | None = None
@@ -185,7 +188,43 @@ class SwiggyInstamartAdapter:
         live = await self.client.call_tool("get_cart", {})
         if live.get("cartAbsent"):
             return None
-        return self._map_cart(live, fallback_items=fallback.items if fallback else [])
+        cart = self._map_cart(live, fallback_items=fallback.items if fallback else [])
+        return await self._settle_address(cart, live)
+
+    async def _settle_address(self, cart: RetailerCart, live: dict) -> RetailerCart:
+        """The cart's address id differs from the one you picked: is it another address?
+
+        Swiggy's cart can name the same place by another id and in a shorter form. It counts
+        as the same only when its id is not one of your other saved addresses and every word of
+        its address is in the one you picked. Anything else, or a failed lookup, stays flagged.
+        """
+        if not cart.address_mismatch:
+            return cart
+        try:
+            data = await self.client.call_tool("get_addresses", {"page": 1, "pageSize": 10})
+        except (SwiggyError, httpx.HTTPError):
+            return cart
+        saved = {
+            str(item.get("id")): str(item.get("addressLine") or "")
+            for item in data.get("addresses", []) or []
+            if isinstance(item, dict)
+        }
+        picked = saved.get(str(self.address_id), "")
+        details = live.get("selectedAddressDetails") or {}
+        shown = _address_words(f"{details.get('address') or ''} {details.get('area') or ''}")
+        if (
+            _cart_address_ids(live) & set(saved)
+            or len(shown) < 4  # too little to recognise a place by
+            or not shown <= _address_words(picked)
+        ):
+            return cart
+        return cart.model_copy(
+            update={
+                "address_mismatch": False,
+                "address_label": picked,
+                "notices": [*cart.notices, SHORT_ADDRESS_NOTE],
+            }
+        )
 
     def _map_cart(
         self,
@@ -248,7 +287,7 @@ class SwiggyInstamartAdapter:
         selected = live.get("selectedAddress")
         if isinstance(selected, dict):
             selected = selected.get("id") or selected.get("addressId")
-        cart_ids = {str(x) for x in (selected, details.get("id")) if x not in (None, "")}
+        cart_ids = _cart_address_ids(live)
         address_id = (str(selected) if selected else None) or details.get("id") or self.address_id
         mismatch = bool(self.address_id and cart_ids and str(self.address_id) not in cart_ids)
         label = ", ".join(
@@ -460,6 +499,24 @@ class SwiggyInstamartAdapter:
                 }
             )
         return status
+
+
+SHORT_ADDRESS_NOTE = (
+    "Swiggy's cart shows a shorter form of this address. Paying here sends the order to the full "
+    "address above. If you finish in the Swiggy app, check the address there."
+)
+
+
+def _cart_address_ids(live: dict) -> set[str]:
+    selected = live.get("selectedAddress")
+    if isinstance(selected, dict):
+        selected = selected.get("id") or selected.get("addressId")
+    details = live.get("selectedAddressDetails") or {}
+    return {str(x) for x in (selected, details.get("id")) if x not in (None, "")}
+
+
+def _address_words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.casefold()))
 
 
 def _unique(notices: list[str]) -> list[str]:

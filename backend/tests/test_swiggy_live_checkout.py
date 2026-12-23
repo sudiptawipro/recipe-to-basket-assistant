@@ -22,6 +22,7 @@ from recipe_to_basket.persistence.database import Base, get_db
 from tests.test_swiggy_live_search import SEARCH_RESULT, connected_client
 
 ADDRESS = "address-9"
+PICKED = "Asha: Flat 12, Lake View, Example Road, Sampletown 100001"
 OLD_LINE = {
     "spinId": "spin-old",
     "skuId": "sku-old",
@@ -42,6 +43,8 @@ class LiveSwiggy:
         self.orders: list[dict] = [{"orderId": "older-1", "totalAmount": "₹110", "status": "X"}]
         self.checkout_mode = "ok"  # "ok", "timeout" or "timeout_no_order"
         self.payment_status = {"terminal": False}
+        self.cart_address = {"id": ADDRESS, "name": "Home", "area": "Bannerghatta"}
+        self.saved = [{"id": ADDRESS, "addressLine": PICKED}]
 
     def _cart(self) -> dict:
         if not self.items:
@@ -49,8 +52,8 @@ class LiveSwiggy:
         total = sum(line["discountedFinalPrice"] * line["quantity"] for line in self.items)
         return {
             "cartId": "cart-1",
-            "selectedAddress": ADDRESS,
-            "selectedAddressDetails": {"id": ADDRESS, "name": "Home", "area": "Bannerghatta"},
+            "selectedAddress": self.cart_address["id"],
+            "selectedAddressDetails": self.cart_address,
             "items": self.items,
             "billBreakdown": {
                 "lineItems": [{"label": "Item total", "value": f"₹{total}"}],
@@ -64,6 +67,8 @@ class LiveSwiggy:
             return SEARCH_RESULT
         if name == "get_cart":
             return self._cart()
+        if name == "get_addresses":
+            return {"addresses": self.saved}
         if name == "update_cart":
             assert args["selectedAddressId"] == ADDRESS
             self.items = [
@@ -184,7 +189,8 @@ def _to_verified_cart(client: TestClient, fake: LiveSwiggy, monkeypatch, sid: st
     )
     assert cart.status_code == 200, cart.text
     assert Decimal(cart.json()["payable_amount"]) == Decimal(195)  # Swiggy's own total
-    assert cart.json()["address_label"] == "Home, Bannerghatta"
+    if fake.cart_address["id"] == ADDRESS:
+        assert cart.json()["address_label"] == "Home, Bannerghatta"
     verified = client.get(f"/api/v1/sessions/{sid}/cart")
     assert verified.status_code == 200, verified.text
     return verified.json()
@@ -434,3 +440,56 @@ def test_going_back_after_the_app_order_is_refused(
     assert back.status_code == 409
     assert "already placed this order in the Swiggy app" in back.json()["detail"]
     assert api_client.get("/api/v1/sessions/app-6").json()["state"] == "ORDER_CONFIRMED"
+
+
+SHORT_FORM = {
+    "id": "cart-side-id",
+    "name": "Asha",
+    "address": "Example Road, Sampletown 100001",
+    "area": "Lake View",
+}
+
+
+def test_the_same_address_under_another_id_does_not_block_the_order(
+    api_client: TestClient, monkeypatch
+) -> None:
+    fake = LiveSwiggy()
+    fake.cart_address = SHORT_FORM
+    cart = _to_verified_cart(api_client, fake, monkeypatch, "same-place")
+    assert cart["address_mismatch"] is False
+    assert cart["address_label"] == PICKED  # the full address, which checkout is sent
+    assert any("shorter form" in notice for notice in cart["notices"])
+    assert api_client.post("/api/v1/sessions/same-place/handoff").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("cart_address", "also_saved"),
+    [
+        (SHORT_FORM, True),  # the id of another saved address, however alike it reads
+        ({**SHORT_FORM, "address": "Flat 14, Example Road, Sampletown 100001"}, False),
+        ({"id": "cart-side-id", "name": "Asha", "area": "Lake View"}, False),  # too vague
+    ],
+)
+def test_another_address_blocks_both_ways_to_order(
+    api_client: TestClient, monkeypatch, cart_address: dict, also_saved: bool
+) -> None:
+    fake = LiveSwiggy()
+    fake.cart_address = cart_address
+    if also_saved:
+        fake.saved.append({"id": cart_address["id"], "addressLine": "Example Road"})
+    cart = _to_verified_cart(api_client, fake, monkeypatch, "elsewhere")
+    assert cart["address_mismatch"] is True
+    order = api_client.post(
+        "/api/v1/sessions/elsewhere/order/approve",
+        json={
+            "cart_version": cart["cart_version"],
+            "payable_amount": cart["payable_amount"],
+            "delivery_address": PICKED,
+            "payment_method": "COD:Cash",
+            "approved": True,
+        },
+    )
+    handoff = api_client.post("/api/v1/sessions/elsewhere/handoff")
+    assert (order.status_code, handoff.status_code) == (409, 409)
+    assert "another delivery address" in order.json()["detail"]
+    assert "checkout" not in fake.names()

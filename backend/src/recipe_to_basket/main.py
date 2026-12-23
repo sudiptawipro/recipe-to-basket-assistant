@@ -1687,6 +1687,12 @@ async def hand_off_to_app(session_id: str, db: Session = Depends(get_db)) -> Han
         raise HTTPException(
             status_code=409, detail="Cart changed; review the new cart before handing it over"
         )
+    if cart.address_mismatch and session.state == WorkflowState.CART_VERIFIED.value:
+        raise HTTPException(
+            status_code=409,
+            detail="Your Swiggy cart is set to another delivery address. Go back to Review and "
+            "fix the address before finishing in the Swiggy app.",
+        )
     if session.state == WorkflowState.CART_VERIFIED.value:
         await harness.call("retailer_note_open_orders", {}, WorkflowState(session.state))
         # The order now waits on you, in the Swiggy app. Under the hood shows it as such.

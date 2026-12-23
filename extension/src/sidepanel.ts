@@ -34,6 +34,8 @@ const selectedProducts = new Map<number, ProductChoice>();
 // decision is already recorded on the server opens read-only, because the workflow only
 // moves forward.
 const steps = ["start-form", "recipe-card", "pantry-card", "shopping-card", "review-card", "order-card"];
+const ORDER_STEP = 5;
+const ADDRESS_FIRST = "Fix the delivery address on Review first";
 let furthestStep = 0;
 const lockedSteps = new Set<number>();
 
@@ -42,7 +44,10 @@ function setProgress(index: number): void {
   buttons.forEach((button, i) => {
     button.parentElement!.classList.toggle("done", i < furthestStep || lockedSteps.has(i));
     button.parentElement!.classList.toggle("current", i === index);
-    button.disabled = i > furthestStep;
+    // The Order tab follows the same rule as "Continue to the order".
+    const blocked = i === ORDER_STEP && Boolean(currentCart?.address_mismatch);
+    button.disabled = i > furthestStep || blocked;
+    button.title = blocked ? ADDRESS_FIRST : "";
     if (i === index) button.setAttribute("aria-current", "step"); else button.removeAttribute("aria-current");
   });
 }
@@ -137,7 +142,12 @@ async function changeStep(stepIndex: number, target: "recipe" | "pantry" | "prod
 }
 
 for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>("#progress button"))) {
-  button.addEventListener("click", () => showStepIndex(Number(button.dataset.step)));
+  button.addEventListener("click", () => {
+    const index = Number(button.dataset.step);
+    // Opening Order from its tab loads the same details as "Continue to the order".
+    if (index === ORDER_STEP && currentCart && !lockedSteps.has(ORDER_STEP)) void showOrderApproval(currentCart);
+    else showStepIndex(index);
+  });
 }
 
 // ---- Shared helpers
@@ -1017,7 +1027,10 @@ function addressCheck(cart: Cart): HTMLElement {
   if (!cart.estimated) {
     const fix = el("button", "keep-live", "Update the cart with my address"); fix.type = "button";
     fix.addEventListener("click", () => { void useChosenAddress(fix); });
-    box.append(fix, paragraph("This updates your Swiggy cart again with the same items, delivered to the address you picked.", "meta"));
+    const again = el("button", "keep-live secondary", "Check the address again"); again.type = "button";
+    again.addEventListener("click", () => { void checkAddressAgain(again); });
+    box.append(fix, paragraph("This updates your Swiggy cart again with the same items, delivered to the address you picked.", "meta"),
+      again, paragraph("If the update doesn't change it, choose your address in the Swiggy app, then check again here.", "meta"));
   }
   return box;
 }
@@ -1035,6 +1048,18 @@ async function useChosenAddress(button: HTMLButtonElement): Promise<void> {
   } catch (error) { done(); showError(status, error, "Could not update the cart's address."); }
 }
 
+async function checkAddressAgain(button: HTMLButtonElement): Promise<void> {
+  const done = markBusy(button);
+  const read = () => apiRequest<Cart>(`/api/v1/sessions/${sessionId}/cart`);
+  try {
+    // A new address makes this a changed cart: the first read says so, the next one returns
+    // it, and it is shown here in full for you to review before the order step.
+    currentCart = await read().catch(read);
+    done();
+    showVerifiedCart(currentCart);
+  } catch (error) { done(); showError($("#verified-cart"), error, "Could not read your Swiggy cart."); }
+}
+
 function showVerifiedCart(cart: Cart): void {
   const status = $("#verified-cart");
   renderCart(status, cart);
@@ -1044,7 +1069,8 @@ function showVerifiedCart(cart: Cart): void {
   next.hidden = false; next.classList.add("keep-live");
   // The order waits until the cart and your chosen address agree.
   next.disabled = Boolean(cart.address_mismatch);
-  next.title = cart.address_mismatch ? "Update the cart with your address first" : "";
+  next.title = cart.address_mismatch ? ADDRESS_FIRST : "";
+  setProgress(steps.indexOf("review-card"));
 }
 
 $<HTMLButtonElement>("#preview-cart").addEventListener("click", async () => {
