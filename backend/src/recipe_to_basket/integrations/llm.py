@@ -4,11 +4,11 @@ from abc import ABC, abstractmethod
 from decimal import Decimal
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel
 
 from recipe_to_basket.agent import events
-from recipe_to_basket.agent.tools import AgentStep, PlannerReply
+from recipe_to_basket.agent.tools import AgentStep, ModelUnavailableError, PlannerReply
 from recipe_to_basket.config import settings
 from recipe_to_basket.domain.recipes import Ingredient, Recipe
 
@@ -146,16 +146,19 @@ class GeminiPlanner:
         self.model = model
 
     async def step(self, prompt: str) -> PlannerReply:
-        response = await asyncio.to_thread(
-            self._client.models.generate_content,
-            model=self.model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=AgentStep,
-                temperature=0.2,
-            ),
-        )
+        try:
+            response = await asyncio.to_thread(
+                self._client.models.generate_content,
+                model=self.model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=AgentStep,
+                    temperature=0.2,
+                ),
+            )
+        except errors.ServerError as error:  # 5xx: Google's side, worth another try
+            raise ModelUnavailableError(f"Gemini server error {error.code}") from error
         usage = getattr(response, "usage_metadata", None)
         return PlannerReply(
             text=response.text or "",
