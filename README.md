@@ -26,6 +26,14 @@ Changing the cart and placing an order are never offered to the model. They run 
 
 **LLM logs:** every full conversation (query, LLM response, tool call, result) is saved in `llm-logs/`, one file per basket. Each file starts its product search with the tools the agent asked for, in order. Emails, phone numbers and keys are removed, but read a file before you commit it: it lists your recipe and pantry items.
 
+### Tools used in each example
+
+These are real runs on Swiggy Instamart with Gemini, copied to `llm-logs/examples/` unedited.
+
+| Example | Tools the agent used, in order | What it did | Log |
+|---|---|---|---|
+| Easy chicken curry for 2, most items already at home | `get_pantry`, `calculate_missing_ingredients`, `retailer_search_products`, `calculate_basket_cost`, then `finish` | Found that only chicken and yogurt were needed, compared the products and suggested one pack of each, Rs 302 in total | [Full conversation](llm-logs/examples/1-easy-chicken-curry.md) |
+
 ## How it works
 
 **[docs/explainer.html](docs/explainer.html)** is the current explainer: ten short chapters, from one request to the whole system, for readers who are not technical. GitHub shows HTML files as code, so download the file or clone the repository and open it in a browser.
