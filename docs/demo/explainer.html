@@ -126,7 +126,7 @@ ol.flow.ex li{font-size:15px}
       <h1>Recipe to basket: an agent you can trust with your cart</h1>
       <p class="lede">A Chrome side panel turns a dish into a Swiggy Instamart order. The interesting part is not that it shops. It is how it is stopped from shopping wrongly.</p>
       <p class="lede">Each slide pairs one step you see with what the backend does, the design idea behind it, and the real code. Use the left and right arrow keys.</p>
-      <p class="lede" style="font-size:15px">Grown from the original journey map in docs/USER_JOURNEY.html, now matching the code as built.</p>
+      <p class="lede" style="font-size:15px">Grown from the original journey map in docs/USER_JOURNEY.html, now matching the code as built. This is the earlier, more technical deck. The current explainer is <a href="../explainer.html">docs/explainer.html</a>.</p>
     </div>
     <svg class="diagram" viewBox="0 0 640 420" role="img" aria-label="The journey as two lanes: what the person does above, what the backend does below, with four approval gates">
       <text x="0" y="22" class="sub">What you do</text>
@@ -145,7 +145,7 @@ ol.flow.ex li{font-size:15px}
     <p class="lede">Start from the risks: a real account, real money, a retailer that can time out, and a model that can be wrong. Each layer below answers one of them.</p>
     <div class="stack">
       <div class="layer"><div class="ln">Interface</div><div><b>Chrome side panel for your steps; Under the hood tab for the internals.</b> The extension holds no logic and no tokens.</div><div class="why">You review while you shop. Secrets stay in the backend.</div></div>
-      <div class="layer"><div class="ln">Control</div><div><b>A state machine: 15 states, every move checked in Python.</b> The model never chooses the next step.</div><div class="why">The order of steps is fixed, so no bug or prompt can skip a gate.</div></div>
+      <div class="layer"><div class="ln">Control</div><div><b>A state machine: 16 states, every move checked in Python.</b> The model never chooses the next step.</div><div class="why">The order of steps is fixed, so no bug or prompt can skip a gate.</div></div>
       <div class="layer"><div class="ln">Approvals</div><div><b>Three gates: ingredients, cart update, order.</b> Each stores a hash of exactly what you saw. You pay on Swiggy's own page.</div><div class="why">Your yes covers one version, never a later change.</div></div>
       <div class="layer"><div class="ln">Tools</div><div><b>A registry of 15 typed tools.</b> Each has an input and output schema, the states it may run in, and a flag if it writes.</div><div class="why">Least privilege, enforced by code rather than prompt wording.</div></div>
       <div class="layer hotl"><div class="ln">Harness</div><div><b>One gatekeeper for every tool call:</b> 8 calls per request, timeouts, schema checks, an audit row and a live event.</div><div class="why">Limits and records live in one place. Routes never call Swiggy around it.</div></div>

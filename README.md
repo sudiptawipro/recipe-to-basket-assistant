@@ -26,10 +26,14 @@ Changing the cart and placing an order are never offered to the model. They run 
 
 **LLM logs:** every full conversation (query, LLM response, tool call, result) is saved in `llm-logs/`, one file per basket. Each file starts its product search with the tools the agent asked for, in order. Emails, phone numbers and keys are removed, but read a file before you commit it: it lists your recipe and pantry items.
 
+## How it works
+
+**[docs/explainer.html](docs/explainer.html)** is the current explainer: ten short chapters, from one request to the whole system, for readers who are not technical. GitHub shows HTML files as code, so download the file or clone the repository and open it in a browser.
+
 ## Start here
 
 1. **[Product brief](docs/PRODUCT_BRIEF.md)** — what we are building, for whom, and what is in/out of scope.
-2. **[User journey (visual HTML)](docs/USER_JOURNEY.html)** — each user action mapped to implementation and the agentic AI concept we learn. The demo version, one step per screen with code, is [docs/demo/explainer.html](docs/demo/explainer.html).
+2. **[User journey (visual HTML)](docs/USER_JOURNEY.html)** — each user action mapped to implementation and the agentic AI concept we learn. An earlier, more technical deck with code on each step is [docs/demo/explainer.html](docs/demo/explainer.html); the current explainer is [docs/explainer.html](docs/explainer.html).
 3. **[Technical design](docs/TECHNICAL_DESIGN.md)** — the system design Codex should follow: components, agent harness, tool contracts, MCP, database model, workflow and safety.
 4. **[Implementation plan](docs/IMPLEMENTATION_PLAN.md)** — staged build plan with acceptance criteria.
 5. **[Architecture decisions](docs/DECISIONS.md)** — agreed choices and open questions.
