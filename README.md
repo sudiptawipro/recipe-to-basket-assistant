@@ -33,6 +33,7 @@ These are real runs on Swiggy Instamart with Gemini, copied to `llm-logs/example
 | Example | Tools the agent used, in order | What it did | Log |
 |---|---|---|---|
 | Easy chicken curry for 2, most items already at home | `get_pantry`, `calculate_missing_ingredients`, `retailer_search_products`, `calculate_basket_cost`, then `finish` | Found that only chicken and yogurt were needed, compared the products and suggested one pack of each, Rs 302 in total | [Full conversation](llm-logs/examples/1-easy-chicken-curry.md) |
+| Methi paratha for 2, everything but the flour at home | `get_pantry`, `calculate_missing_ingredients`, `retailer_search_products`, `calculate_basket_cost`, then `finish` | Found that only 200 g of flour was needed, compared five packs of atta and suggested the cheapest, 1 kg for Rs 72 | [Full conversation](llm-logs/examples/2-methi-paratha.md) |
 
 ## How it works
 
