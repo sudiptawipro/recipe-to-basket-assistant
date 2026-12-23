@@ -504,3 +504,57 @@ def test_basket_cost_says_when_a_pack_count_is_a_guess() -> None:
     cost = basket_cost([line("ml", 500, "ml"), line("g", 2, "piece")])
     assert [(item.packs, item.note is None) for item in cost.lines] == [(3, True), (1, False)]
     assert cost.total == Decimal("330.00")
+
+
+def test_a_server_error_from_the_model_is_tried_once_more(client, monkeypatch, tmp_path) -> None:
+    from recipe_to_basket.agent.tools import ModelUnavailableError
+    from recipe_to_basket.config import settings
+
+    monkeypatch.setattr(settings, "llm_log_dir", str(tmp_path))
+    planner = ScriptedPlanner(
+        [
+            ModelUnavailableError("overloaded"),
+            call("retailer_search_products", {"items": [COCONUT]}),
+            pick_first,
+        ]
+    )
+    groups, run = _search(client, monkeypatch, "agent-retry", planner)
+    assert planner.prompts[0] == planner.prompts[1]  # the same question, not a used-up step
+    assert "Step 2 of" in planner.prompts[2]
+    assert [e["status"] for e in run if e["kind"] == "model_call"] == ["failed", "valid", "valid"]
+    assert not any(e["kind"] == "fallback" for e in run)
+    assert groups[0]["pick_product_id"]
+    (log,) = tmp_path.iterdir()
+    assert "### Query 1, second try" in log.read_text()
+
+
+def test_a_second_server_error_falls_back(client, monkeypatch) -> None:
+    from recipe_to_basket.agent.tools import ModelUnavailableError
+
+    planner = ScriptedPlanner([ModelUnavailableError("down")] * 2)
+    groups, run = _search(client, monkeypatch, "agent-down", planner)
+    assert len(planner.prompts) == 2  # never a third try
+    assert next(e for e in run if e["kind"] == "fallback")
+    assert groups[0]["candidates"]
+
+
+def test_only_geminis_own_failures_count_as_unavailable(monkeypatch) -> None:
+    from google.genai import errors
+
+    from recipe_to_basket.agent.tools import ModelUnavailableError
+    from recipe_to_basket.integrations.llm import GeminiPlanner
+
+    planner = GeminiPlanner("test-key", "test-model")
+
+    def fail_with(error: Exception) -> None:
+        def generate_content(**_):
+            raise error
+
+        monkeypatch.setattr(planner._client.models, "generate_content", generate_content)
+
+    fail_with(errors.ServerError(503, {"error": {"message": "overloaded"}}))
+    with pytest.raises(ModelUnavailableError):
+        asyncio.run(planner.step("hello"))
+    fail_with(errors.ClientError(400, {"error": {"message": "bad key"}}))
+    with pytest.raises(errors.ClientError):
+        asyncio.run(planner.step("hello"))

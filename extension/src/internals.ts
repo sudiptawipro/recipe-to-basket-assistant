@@ -277,12 +277,12 @@
       if ((e.kind === "model_call" && /^agent step/.test(e.name)) || e.kind === "agent_step") {
         // One agent step: the model's request, the harness check, the tool, its result.
         const step = e.kind === "agent_step" ? str(e.detail.step) : e.name.replace("agent step ", "");
-        let model: AgentEvent | undefined; let ask: AgentEvent | undefined;
+        let model: AgentEvent | undefined; let ask: AgentEvent | undefined; let retried = false;
         while (i < sorted.length && ((sorted[i].kind === "model_call" && sorted[i].name === `agent step ${step}`) || (sorted[i].kind === "agent_step" && str(sorted[i].detail.step) === step))) {
-          if (sorted[i].kind === "model_call") model = sorted[i]; else ask = sorted[i];
+          if (sorted[i].kind === "model_call") { retried ||= Boolean(model?.detail.retry); model = sorted[i]; } else ask = sorted[i];
           i++;
         }
-        const nodes: Node[] = [{ lane: "model", title: `AI model, step ${step}`, note: ask ? `"${str(ask.detail.thought)}"` : model ? `${str(model.status)} · ${ms(model.duration_ms)}` : "", status: model?.status === "failed" || model?.status === "invalid" ? "bad" : "info", event: ask ?? model }];
+        const nodes: Node[] = [{ lane: "model", title: `AI model, step ${step}${retried ? " (second try)" : ""}`, note: ask ? `"${str(ask.detail.thought)}"` : model ? `${str(model.status)} · ${ms(model.duration_ms)}` : "", status: model?.status === "failed" || model?.status === "invalid" ? "bad" : "info", event: ask ?? model }];
         if (ask) {
           nodes.push({ lane: "model", title: ask.name === "finish" ? "Says it's done" : `Asks for ${toolName(ask.name)}`, code: ask.name, event: ask });
           let start: AgentEvent | undefined; let end: AgentEvent | undefined; let refused: AgentEvent | undefined;
