@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>How the shopping agent works</title>
-<meta name="claude:search" content="A presentation with an opening page and eleven chapters of how an AI shopping agent is designed, for leaders who are not technical. A system map grows one part at a time, each chapter lists the concepts learned, and reference views show the APIs, database tables and tools. It ends with one dinner order walked through the whole system, showing the messages sent at each step. Warm paper look with clay accents. Also: agentic AI system design walkthrough, agent loop explained.">
+<meta name="claude:search" content="A presentation with three key pages (overview, system design, one order through the whole system) and ten chapters on the parts of how an AI shopping agent is designed, for leaders who are not technical. A system map grows one part at a time, each chapter lists the concepts learned, and reference views show the APIs, database tables and tools. It ends with one dinner order walked through the whole system, showing the messages sent at each step. Warm paper look with clay accents. Also: agentic AI system design walkthrough, agent loop explained.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap">
 <style>
 :root{color-scheme:light dark;
@@ -18,12 +18,12 @@ button.main{background:var(--clay);border-color:var(--clay);color:var(--on)}
 #body:focus{outline:none!important}:focus-visible{outline:3px solid var(--clay);outline-offset:2px}
 header,main,footer{padding-inline:max(16px,4vw);max-width:1360px;margin:auto}
 header{padding-top:14px}header p{margin:0;font-weight:600}
-nav{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px;margin-top:8px}
+nav{display:grid;grid-template-columns:repeat(3,minmax(0,1.25fr)) repeat(10,minmax(0,1fr));gap:6px;margin-top:8px}
 nav button{border:0;border-top:4px solid var(--line);border-radius:0;background:none;padding:5px 0;text-align:left;font-size:13px;line-height:1.25;color:var(--mut);min-height:36px}
 nav button.done{border-color:var(--ink)}nav button[aria-current]{border-color:var(--clay);color:var(--ink);font-weight:600}
 main{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);column-gap:clamp(24px,4vw,60px);padding-block:14px 78px}
 main.wide{grid-template-columns:minmax(0,1fr)}main.wide #map{display:none}
-main.walk{grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr)}
+main.walk{grid-template-columns:minmax(0,1.15fr) minmax(0,.9fr)}main.walk #map{order:-1}
 #map{align-self:start;position:sticky;top:12px}
 h1{font:600 clamp(29px,3.3vw,42px)/1.08 var(--serif);margin:0 0 12px;text-wrap:balance}
 main.wide h1{font-size:clamp(26px,2.5vw,32px)}
@@ -65,7 +65,15 @@ ul.dec{list-style:none;padding:0;margin:0}ul.dec li{display:grid;grid-template-c
 @keyframes in{from{opacity:0;transform:translateY(6px)}}@media(prefers-reduced-motion:reduce){.ms li,.job.hot{animation:none!important}}
 .now{font-size:14px;color:var(--mut);margin:10px 0 0}.rem{padding-left:1.3em;font-size:19px;line-height:1.45}.rem li{padding:8px 0}
 .wide .cols{gap:12px 40px}.wide .api{padding:4px 0}.wide p{max-width:none}.wide .say{margin-top:14px}.wide h1{margin-bottom:8px}.wide td{padding-block:6px}.chain div:first-child{flex:1.35}.chain code{font-size:12.5px;line-height:1.45}.chain+.two{margin:10px 0}.two>div>h3+p code{font-size:14px}.chain i.off{visibility:hidden}@media(max-width:900px){.chain{flex-direction:column}.chain i{transform:rotate(90deg)}}.stg p{margin:0;padding:3px 0;border-top:1px solid var(--line);line-height:1.35}.job{background:var(--panel);border-radius:12px;padding:12px 18px;margin-bottom:12px}.job.hot{background:var(--soft);animation:in .4s both}.job p{margin:0 0 4px}.job ul{margin:0;padding-left:1.1em}.job li{padding:3px 0}
-.ov button{border:0;background:none;padding:2px 8px;margin-left:-8px;min-height:32px;font-weight:600;text-align:left;border-radius:6px}.ov button:hover{color:var(--clay)}.ov button.nw{background:var(--soft)}.ov td{vertical-align:middle;padding-block:4px!important}@media(min-width:721px){.ov td:first-child{width:21%}}@media(max-width:720px){.ov button{white-space:nowrap}}.ov td{padding-block:3px!important}.ov+.take{margin-top:8px}
+.ic{fill:none;stroke:var(--clay);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;width:23px;height:23px;flex:none}
+header .g{display:flex;font-size:13px;max-width:none}header .g span:first-child{width:calc((100% - 72px)*3.75/13.75 + 26px)}header .t{display:none}nav button:nth-child(4){margin-left:8px}nav button:nth-child(-n+3){font-weight:600;color:var(--ink)}
+@media(max-width:900px){header .t{display:block}header .g{display:none}}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.cards button{display:flex;flex-direction:column;gap:4px;text-align:left;padding:10px 13px 9px;border-radius:12px;font-size:14px;line-height:1.36;font-weight:400}.cards .nm{display:flex;gap:9px;align-items:center;font:600 18px/1.2 var(--serif)}.cards .wy{color:var(--mut)}.cards .wy b{color:var(--ink);font-weight:600}.cards .eg{margin-top:auto;background:var(--panel);border-radius:7px;padding:4px 9px;font-size:13.5px;font-weight:500}.cards .eg b{color:var(--clay);font-weight:600;margin-right:4px}
+.cards .key{background:var(--soft);border-radius:12px;padding:14px 16px;font:500 20px/1.32 var(--serif);display:flex;flex-direction:column;justify-content:center}.cards .key b{font:600 13px/1.4 var(--sans);color:var(--clay);margin-bottom:4px}
+.sd{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:0 28px;align-items:start}.dg{display:block;width:100%;height:auto}.dg .z1{fill:none;stroke:var(--mut);stroke-width:1.3;stroke-dasharray:5 5}.dg .z2{fill:var(--soft);opacity:.6}.dg .zl{fill:var(--mut);font:600 13px var(--sans)}.dg .bx{fill:var(--card);stroke:var(--ink);stroke-width:1.4}.dg .tt{fill:var(--ink);font:600 14.5px var(--sans)}.dg .ts{fill:var(--mut);font:12px var(--sans)}.dg .ln{fill:none;stroke:var(--mut);stroke-width:1.7}.dg .x{stroke:var(--clay);stroke-width:2.4}
+.sm li{margin-bottom:5px;animation:none}.sm i{margin-top:5px}.sm div{padding:5px 11px}.sm b{font-size:13px}.sm p{font-size:14px;line-height:1.35}
+.sd h1{margin-bottom:6px}.sd .say{margin-top:8px;padding-top:8px}.cn th:first-child{width:23%}.cn th:nth-child(2){width:28%}.cn th:nth-child(3){width:23%}.cn .q{display:flex;gap:11px;align-items:center}.cn td{vertical-align:middle;padding-block:9px!important}.cn td:last-child{color:var(--mut)}
+@media(max-width:1100px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.sd{grid-template-columns:minmax(0,1fr)}}@media(max-width:640px){.cards{grid-template-columns:minmax(0,1fr)}.dg{min-width:640px}.cn td::before{display:block}.cn td:first-child::before{display:none}}
 .stg h2{font-size:18px;margin-bottom:3px}.stg code{color:var(--mut);font-size:12.5px}
 .chain{display:flex;gap:8px;align-items:stretch;margin:0 0 14px}.chain div{flex:1;background:var(--card);border:1.5px solid var(--ink);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.35}.chain b{display:block;margin-bottom:3px}.chain i{align-self:center;font-style:normal;color:var(--clay);font-size:20px}.chain .off{border:1.5px dashed var(--line);background:none;color:var(--mut)}
 @media(min-width:901px){td code{white-space:nowrap}.tb td code{white-space:normal}}
@@ -79,7 +87,7 @@ footer{position:fixed;inset:auto 0 0;max-width:none;background:var(--bg);border-
 .chain{flex-direction:column}.chain i{transform:rotate(90deg)}
 table,tbody,tr,td{display:block}thead{display:none}tr{padding:10px 0;border-bottom:1px solid var(--line)}td{border:0;padding:3px 0}td::before{content:attr(data-l) ": ";color:var(--mut)}.kv{grid-template-columns:minmax(0,1fr);gap:0}.kv span{margin-bottom:8px}}
 </style></head><body>
-<header><p>How an AI agent turns a dinner idea into an approved order</p><nav id="nav" aria-label="Chapters"></nav></header>
+<header><p class="t">How an AI agent turns a dinner idea into an approved order</p><p class="g"><span>Three key pages</span><span>Each part in detail</span></p><nav id="nav" aria-label="Chapters"></nav></header>
 <main id="main"><section id="body" tabindex="-1"></section>
 <aside id="map" aria-label="System map"><div id="stage"><svg id="svg" role="group" aria-label="System map, growing one part at a time"></svg></div><div id="part" aria-live="polite"></div></aside></main>
 <footer><button id="back">Back</button><span id="pos"></span><button id="next" class="main">Next</button></footer>
@@ -212,7 +220,7 @@ function walk(b){
  const old=new Set(W.slice(0,b).flatMap(x=>x.e.map(strip)).flatMap(k=>k.split('-')));
  drawMap(ns,es,{lit:w.e.map(strip),hot:ns.filter(n=>!old.has(n))});badges(w.m);travel(w.e);
  const chips=`<div class="ph">${PH.map((p,i)=>`<button data-ph="${i}" class="${i<w.ph?'was':''}" ${i==w.ph?'aria-current="step"':''}>${p}</button>`).join('')}</div>`;
- if(w.end)return chips+`<h1>${w.t}</h1><ol class="rem"><li><b>The AI only suggests.</b> It writes the recipe and finds the products. It can’t change your cart or spend your money.</li><li><b>The harness checks every tool the AI asks for.</b> If a tool isn’t allowed at that point, it doesn’t run.</li><li><b>You say yes twice.</b> Once to fill the cart, and once to place the order.</li></ol><p><small>To see any part again, click it above.</small></p>`;
+ if(w.end)return chips+`<h1>${w.t}</h1><ol class="rem"><li><b>The AI only suggests.</b> It writes the recipe and finds the products. It can’t change your cart or spend your money.</li><li><b>The harness checks every tool the AI asks for.</b> If a tool isn’t allowed at that point, it doesn’t run.</li><li><b>You say yes twice.</b> Once to fill the cart, and once to place the order.</li></ol><p><small>To see any step again, click it above. The pages after this explain each part in more detail.</small></p>`;
  return chips+`<h1>${w.t}</h1><p class="lead">${w.d}</p><ol class="ms">${w.m.map((m,i)=>`<li style="animation-delay:${i*.45}s"><i>${i+1}</i><div><b>${m[1]} to ${m[2]}</b><p>${m[3]}</p></div></li>`).join('')}</ol>${w.k?take(w.k):''}<p class="now">Order stage: ${w.st}</p>`}
 
 const take=s=>`<p class="say"><span>Key takeaway</span>${s}</p>`;
@@ -220,20 +228,61 @@ const idea=(h,l,p,s,x='')=>`<h1>${h}</h1><p class="lead">${l}</p><p>${p}</p>${x}
 const learn=(h,L)=>`<h1>${h}</h1>`+concepts(L);
 const pair=(a,b)=>`<div class="two"><div><h3>${a[0]}</h3><p>${a[1]}</p></div><div class="hot"><h3>${b[0]}</h3><p>${b[1]}</p></div></div>`;
 const list=L=>'<ul class="dec">'+L.map(x=>`<li><b>${x[0]}</b><span>${x[1]}</span></li>`).join('')+'</ul>';
-// ---- opening page: every part at once. id = chapter to open
-const O=[[['Side panel','request','Takes your request and shows you the results','You can use the app without leaving the page you are on'],['Backend API','backend-api','Receives every click and gets each step done','Steps happen in the right order, and nobody can skip one']],
-[['PostgreSQL database','memory','Saves orders, what you keep at home and what happened','Nothing is lost when you close the panel'],['Memory','memory','Keeps notes during a search, and your staples for next time','The AI forgets everything between questions']],
-[['AI model (LLM)','ai-model','Writes the recipe and suggests products','It understands plain language, which normal code can’t do well'],['Agent loop','agent-loop','Lets the AI try, see the result and try again','The first search often misses something'],['Harness','harness','Checks each tool the AI asks for, then runs it','The AI can make mistakes, so something has to check it'],['Tools','tools','Do one small job each, such as searching the shop','The AI can only write text. It needs tools to get things done']],
-[['MCP','mcp','Carries requests from our tools to Swiggy','It is a shared standard, so we didn’t have to invent our own'],['Swiggy','mcp','Has the real products, prices, cart and orders','This is where the shopping really happens']],
-[['Your approval','approval','Stops the app until you say yes','Only you should decide what to buy']]];
-const over=()=>`<h1>What the app is made of</h1><div class="ov">${table(['Part','What it does','Why we need it'],O.flatMap(g=>g.map(x=>[`<button data-go="${x[1]}">${x[0]}</button>`,x[2],x[3]])))}</div>${take('The AI suggests, the harness checks, the tools do the work, and you decide.')}`;
+// ---- line icons, 24 by 24
+const IC={you:'<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>',
+ui:'<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M14 4.5v15M16.7 8.5h1.8M16.7 11.5h1.8"/>',
+api:'<rect x="3.5" y="4" width="17" height="7" rx="1.8"/><rect x="3.5" y="13" width="17" height="7" rx="1.8"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',
+db:'<ellipse cx="12" cy="5.8" rx="7.5" ry="2.8"/><path d="M4.5 5.8v12.400c0 1.5 3.400 2.8 7.5 2.8s7.5-1.300 7.5-2.8V5.8M4.5 12c0 1.5 3.400 2.8 7.5 2.8s7.5-1.300 7.5-2.8"/>',
+mem:'<path d="M6 3.5h12v17H6zM3.8 7.5h4M3.8 12h4M3.8 16.5h4M11 8.5h4M11 12h4"/>',
+ai:'<path d="M4 4.5h16v11.5h-8.5L7 20v-4H4zM8 8.5h8M8 12h5"/>',
+loop:'<path d="M19.5 10A8 8 0 0 0 5.600 7.200M4.5 14a8 8 0 0 0 13.900 2.8M5.300 3.200v4.200h4.200M18.7 20.8v-4.200h-4.200"/>',
+h:'<path d="M12 3l7.5 2.8v5.400c0 4.600-3 7.900-7.5 9.8-4.5-1.900-7.5-5.200-7.5-9.8V5.8zM8.7 12l2.400 2.400 4.300-4.600"/>',
+t:'<path d="M20 7.200l-3.400 3.400-3.200-3.200L16.8 4a5 5 0 0 0-6.5 6.300L4 16.600 7.400 20l6.300-6.300A5 5 0 0 0 20 7.200z"/>',
+mcp:'<path d="M8.5 3v5M15.5 3v5M5.5 8h13v3.5a6.5 6.5 0 0 1-13 0zM12 18v3"/>',
+s:'<path d="M5 8h14l1 12.5H4zM8.5 10.5V7a3.5 3.5 0 0 1 7 0v3.5"/>',
+ap:'<circle cx="12" cy="12" r="8.8"/><path d="M8 12.300l2.8 2.8L16 9.5"/>',
+rule:'<path d="M4 6.5l1.5 1.5L8 5M4 12.5L5.5 14 8 11M4 18.5L5.5 20 8 17M11.5 6.5H20M11.5 12.5H20M11.5 18.5H20"/>'};
+const icon=k=>`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>`;
+// ---- key page 1: every part at once. [icon, name, chapter to open, what it does, why it is required, example]
+const O=[
+['ui','Side panel','request','A panel in Chrome where you ask, check and approve.','You can stay on the page you are reading. It holds no passwords or keys, so they can’t leak from there.','“Thai green curry for 4”'],
+['api','Backend API','backend-api','Receives every click and runs the right step.','All the rules sit in one place, so nobody can skip a step, not even the AI.','No checked cart, no order'],
+['db','PostgreSQL database','memory','Saves each order, its stage and every approval.','You can close the panel and come back later. We can also see who agreed to what.','Stage saved: CART_VERIFIED'],
+['mem','Memory','memory','Keeps notes during a search, and the staples you usually have.','The AI forgets everything between questions, so the app reminds it each time.','You usually have garlic'],
+['ai','AI model (LLM)','ai-model','Google’s Gemini. It writes the recipe and suggests products.','People don’t type like a database. The AI understands what they mean, which fixed rules can’t do well.','Coriander is also “dhania”'],
+['loop','Agent loop','agent-loop','The AI tries a step, sees the result and decides what to do next.','The first search often misses something. With one try, we would stop with an item missing.','No coriander, so try “dhania”'],
+['h','Harness','harness','Checks each tool the AI asks for, runs it and keeps count.','The AI can be wrong or go on too long. Normal code keeps it in check.','Stops the AI after 8 rounds'],
+['t','Tools','tools','15 small programs. Each one does a single job.','The AI can only write text. Tools let it search and add up, and it may use only 5 of them.','Three products cost Rs 484'],
+['mcp','MCP','mcp','The standard way our tools send requests to Swiggy.','Swiggy already offers it, so we didn’t build our own connection. Another shop could be added the same way.','search_products, “dhania”'],
+['s','Swiggy','mcp','The real shop, with products, prices, cart and orders.','Prices and stock change all the time, so we always go by what Swiggy says now.','Dhania, 100 g, Rs 25, in stock'],
+['ap','Your approval','approval','Stops the app until you say yes, twice.','This is real money. Only you should decide what goes in the cart and what gets ordered.','Yes to ₹514, to Home, by cash']];
+const over=()=>`<h1>What the app is made of, and why each part is there</h1><div class="cards">${O.map(x=>`<button data-go="${x[2]}"><span class="nm">${icon(x[0])}${x[1]}</span><span>${x[3]}</span><span class="wy"><b>Why:</b> ${x[4]}</span><span class="eg"><b>Example</b> ${x[5]}</span></button>`).join('')}<div class="key"><b>Key takeaway</b>The AI suggests, the harness checks, the tools do the work, and you decide.</div></div>`;
+// ---- key page 2: the system design. boxes: [icon, x, y, name, note]
+const DN=[['you',24,40,'You','Ask and approve'],['ui',194,40,'Side panel','Chrome extension'],['db',364,40,'PostgreSQL','Saves every step'],
+['rule',24,162,'Order rules','16 stages, 2 yeses'],['api',194,162,'Backend API','31 requests'],
+['mem',24,266,'Notes','Steps so far'],['h',194,266,'Harness','Checks and limits'],['ai',600,266,'Google Gemini','The AI model'],
+['t',194,370,'Our tools','15, AI can use 5'],['mcp',364,370,'MCP client','Talks to the shop'],['s',600,370,'Swiggy','The real shop']];
+const DE=['M174 68H194','M269 96V162','M344 190H439V96','M194 190H174','M269 218V266','M194 294H174','M269 322V370','M344 398H364'],DX=['M344 206H725V266','M344 294H600','M514 398H600'];
+const DB=[[269,112],[470,206],[470,294],[537,398],[269,346],[269,146],[577,398],[439,128]];
+const DM=[['Side panel','Backend','dish: “Chicken Thai green curry”, servings: 4'],['AI model','Backend','name: coconut milk, quantity: 400, unit: ml …'],['AI model','Harness','tool: retailer_search_products, query: dhania'],['Search tool','Swiggy','search_products, query: “dhania”'],['Tool','Harness','Dhania, 100 g, Rs 25, in stock'],['You','Backend','payable_amount: 514, approved: true'],['Swiggy','Checkout tool','status: CONFIRMED, orderId: ORD-1042'],['Backend','Database','state: ORDER_CONFIRMED']];
+const design=()=>`<div class="sd"><div><h1>How the parts fit together</h1><div class="scroll"><svg class="dg" viewBox="0 0 770 454" role="img" aria-label="System design. On your computer: you, the side panel, the PostgreSQL database and the backend, which holds the order rules, harness, notes, tools and MCP client. On the internet: Google Gemini and Swiggy."><rect class="z1" x="4" y="4" width="532" height="446" rx="14"/><text class="zl" x="18" y="26">On your computer</text><rect class="z2" x="14" y="128" width="512" height="312" rx="12"/><text class="zl" x="26" y="149">Backend (Python)</text><rect class="z1" x="586" y="228" width="180" height="222" rx="14"/><text class="zl" x="600" y="251">On the internet</text>${DE.map(d=>`<path class="ln" d="${d}"/>`).join('')}${DX.map(d=>`<path class="ln x" d="${d}"/>`).join('')}${DN.map(n=>`<g transform="translate(${n[1]} ${n[2]})"><rect class="bx" width="150" height="56" rx="9"/><svg class="ic" x="9" y="17" width="22" height="22" viewBox="0 0 24 24">${IC[n[0]]}</svg><text class="tt" x="38" y="25">${n[3]}</text><text class="ts" x="38" y="42">${n[4]}</text></g>`).join('')}<g class="bd">${DB.map((p,i)=>`<circle cx="${p[0]}" cy="${p[1]}" r="11.5"/><text x="${p[0]}" y="${p[1]+4.8}">${i+1}</text>`).join('')}</g></svg></div>${take('Everything runs on your computer, except the AI and Swiggy.')}</div><div><h3>Messages from one order</h3><ol class="ms sm">${DM.map((m,i)=>`<li><i>${i+1}</i><div><b>${m[0]} to ${m[1]}</b><p>${m[2]}</p></div></li>`).join('')}</ol></div></div>`;
+const consider=()=>`<h1>What we had to decide, and what each choice costs us</h1><div class="cn">${table(['Question','What we chose','Why','What we gave up'],[
+['ai','How much can the AI do?','It suggests. Our code makes every change.','A wrong answer can’t spend money.','It can’t shop on its own. You have to be there.'],
+['loop','One question, or many?','A loop, with at most 8 rounds.','It can notice a failed search and fix it.','It is slower and costs more than asking once.'],
+['s','Whose data do we trust?','Swiggy’s. We read the cart again before ordering.','Prices and stock can change at any minute.','A few more requests, so a slightly longer wait.'],
+['db','Where do we keep progress?','In PostgreSQL, after every stage.','You can come back later, and there is a record.','One more thing to run and look after.'],
+['mcp','How do we reach the shop?','Through our own tools, which use MCP.','We can change the shop or the AI separately.','An extra layer of code to maintain.'],
+['rule','What if something fails?','We repeat searches, but never an order. If the AI is down, normal code finds the products.','You don’t pay twice, and you are not stuck.','Without the AI, the suggestions are simpler.'],
+['h','Where does it run?','On your own computer.','Keys and the Swiggy pass stay with you.','It serves one person. More users would need separate sign-ins and a shared server.']].map(r=>[`<span class="q">${icon(r[0])}<b>${r[1]}</b></span>`,...r.slice(2)]))}</div>`;
 // ---- guardrails, from the app's code
 const GR=[['Guardrails that keep the AI in line',[['It gets only five tools','All five only look things up or work things out','The AI changing your cart or placing an order'],['Every request is checked','The harness checks the tool name and the details before it runs','A wrong or incomplete request being run'],['It has a limit','8 rounds and 12 tool calls each time it looks for products','The AI going on forever and running up the cost'],['Its replies must fit a form','A reply that doesn’t fit is never used','A broken answer reaching your order'],['Products must be real','A suggestion has to be in the shop’s search results','The AI making up a product'],['Shop text is only information','The AI is told not to follow instructions in it','A command hidden in a product name being followed']]],
 ['Guardrails that protect your cart and your money',[['Fixed stages','The backend allows only the next sensible step','Ordering before you have seen the cart'],['Two approvals','One to fill the cart, and another to place the order','Anything being changed or bought without your yes'],['A last look at the cart','The app reads it from Swiggy again just before ordering','Paying for a cart that has changed'],['A yes for one exact order','It covers that cart, price, address and payment method','An old yes being used for something else'],['An address check','The cart’s address must match the one you chose','Your order going to the wrong place'],['An order is sent only once','If the reply gets lost, the app looks for the order first','Paying twice']]],
 ['Guardrails that protect your data',[['You sign in on Swiggy’s page','Our app gets a pass, and never your password','Your password being seen or saved by us'],['The pass is kept in memory only','It is never written to the database or the logs','Someone finding the pass later'],['The AI key stays in the backend','The side panel never has it','Someone copying the key from the browser'],['Your address isn’t sent to the AI','It gets the recipe, what is at home and shop products','Sharing more than the AI needs'],['Private details are hidden','Addresses, phone numbers and passes are masked in the activity record','Personal details showing up on screen'],['Only public web pages are opened','A recipe link can’t point to a private network','A bad link being used to reach other computers']]]];
 const guards=b=>`<h1>${GR[b][0]}</h1>`+table(['Guardrail','How it works','What it prevents'],GR[b][1].map(x=>['<b>'+x[0]+'</b>',x[1],x[2]]));
 const C=[
-{id:'overview',nav:'Overview',v:[['Overview',over,1,1]]},
+{id:'overview',nav:'Overview',key:1,v:[['Overview',over,1,1]]},
+{id:'system-design',nav:'System design',key:1,v:[['Diagram and messages',design,1,1],['Key considerations',consider,1,1]]},
+{id:'whole-system',nav:'Whole system',key:1,v:[['Walkthrough',walk,W.length]]},
 {id:'request',nav:'Request',new:'ui',v:[['Idea',idea('You tell the app what you want to cook','Say you want chicken Thai green curry for four people. You type that into a panel next to the page you are on.','From that one line, the app writes a recipe, works out what you need to buy, finds it on Swiggy and fills your cart. The panel itself does very little. It takes your request, passes it on and shows you what came back.','The screen is simple. The real work happens behind it.')],
 ['Concepts',learn('What we learned while building the screen',[['Start from a goal','You say what you want, and the app works out the steps.','one line is enough. You can also start from a recipe link or a recipe page you have open.'],['Keep the screen simple','The screen shows things and takes your clicks. The rules and passwords stay somewhere safer.','it is a side panel in Chrome, and your Swiggy password never goes through it.'],['Ask at the right moments','Decide early where a person needs to check things.','you check the recipe, the products, the cart and the order.']])]]},
 {id:'backend-api',nav:'Backend API',new:'api',v:[['Idea',idea('Every click goes through one place','If any button could place an order at any time, you could end up paying for a cart you never looked at.','So every click goes to one program first, called the backend API. It knows how far your order has got, and it only allows a step that makes sense next. If the cart hasn’t been checked, it won’t place the order. These are fixed rules, and the AI can’t change them.','The backend decides which step can happen next.')],
@@ -262,20 +311,19 @@ const C=[
 {id:'approval',nav:'Approval',new:'ap',v:[['Idea',idea('Nothing is bought until you say yes','So far the AI has only suggested products. Your Swiggy cart hasn’t changed at all.','You say yes twice. The first yes lets the app fill your cart. The second one places the order, with the exact cart, price, address and payment method you saw. Just before ordering, the app reads the cart again. If the cart or the price has changed, it stops and asks you to look again.','Your yes counts only for what you saw on the screen.')],
 ['Concepts',learn('What we learned about approval',[['Human in the loop','A person decides when money is involved or when something can’t be undone.','one yes to fill the cart, and another to place the order.'],['Approve one exact thing','A yes for one cart is not a yes for a different cart.','if you change the cart in the Swiggy app, you are asked again.'],['Keep a record','You should be able to see later who agreed to what.','every yes is saved with the time and the cart it was for.']])]]},
 {id:'guardrails',nav:'Guardrails',new:'ap',v:[['Idea',idea('What stops things from going wrong?','This app uses an AI that can make mistakes, and a real Swiggy account with real money. So we have to plan for what could go wrong.','A guardrail is a limit that is built into the software. Almost all of ours are normal code, so they work even when the AI gets something wrong. Some keep the AI in line, some protect your cart and money, and some protect your data.','We don’t rely on the AI to behave. The software sets the limits.')],
-['All guardrails',guards,3,1]]},
-{id:'whole-system',nav:'Whole system',v:[['Walkthrough',walk,W.length]]}];
+['All guardrails',guards,3,1]]}];
 // flatten into one running order, so Next always reveals the next thing
 const P=C.flatMap((c,i)=>c.v.flatMap((v,j)=>[...Array(v[2]||1).keys()].map(b=>({c:i,v:j,b}))));
 let at=0,far=0;
 const first=(c,v=0)=>P.findIndex(p=>p.c==c&&p.v==v);
 function show(i,focus){
- const was=P[at];at=i;const p=P[i],c=C[p.c],v=c.v[p.v],ch=p.c,isWalk=c.id=='whole-system';far=Math.max(far,p.c);
+ const was=P[at];at=i;const p=P[i],c=C[p.c],v=c.v[p.v],ch=p.c-2,isWalk=c.id=='whole-system';far=Math.max(far,p.c);
  if(was.c!=p.c||!sel)sel=c.new;
  $('#main').className=isWalk?'walk':v[3]?'wide':'';
- $('#nav').innerHTML=C.map((x,k)=>`<button data-c="${k}" class="${k<=far?'done':''}" ${k==p.c?'aria-current="step"':''} aria-label="${k?`Chapter ${k}: `:''}${x.nav}">${x.nav}</button>`).join('');
+ $('#nav').innerHTML=C.map((x,k)=>`<button data-c="${k}" class="${k<=far?'done':''}" ${k==p.c?'aria-current="step"':''} aria-label="${x.nav}">${x.nav}</button>`).join('');
  render(p,v);
  if(!isWalk&&!v[3])mapFor(ch);
- $('#pos').textContent=isWalk?(p.b==W.length-1?'Summary':`Step ${p.b+1} of ${W.length-1}`):ch?`Chapter ${ch} of 11`:'Overview';
+ $('#pos').textContent=isWalk?(p.b==W.length-1?'Summary':`Step ${p.b+1} of ${W.length-1}`):c.key?c.nav:`Part ${ch} of 10`;
  $('#back').disabled=!i;$('#next').textContent=i==P.length-1?'Start again':'Next';
  try{if(location.hash!='#'+c.id&&(focus||location.hash))history.replaceState(null,'','#'+c.id)}catch{}
  if(focus){scrollTo(0,0);$('#body').focus({preventScroll:true})}
@@ -285,14 +333,14 @@ function render(p,v){const c=C[p.c],html=typeof v[1]=='function'?v[1](p.b):v[1];
 function mapFor(ch){
  drawMap(Object.keys(N).filter(k=>N[k].at<=ch),Object.keys(E).filter(k=>E[k][1]<=ch&&(k!='api-t'||ch==5)),{h:H[ch],hot:Object.keys(N).filter(k=>N[k].at==ch),pick:1});
  const n=N[sel];$('#part').innerHTML=`<h2>${n.t}</h2><p>${n.r}</p>`}
-const pick=e=>{const g=e.target.closest('.n[role]');if(!g)return;sel=g.dataset.n;mapFor(P[at].c);if(e.type=='keydown')$(`[data-n=${sel}]`).focus()};
+const pick=e=>{const g=e.target.closest('.n[role]');if(!g)return;sel=g.dataset.n;mapFor(P[at].c-2);if(e.type=='keydown')$(`[data-n=${sel}]`).focus()};
 $('#svg').addEventListener('click',pick);
 $('#svg').addEventListener('keydown',e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();pick(e)}});
 $('#nav').onclick=e=>{const b=e.target.closest('button');if(b)show(first(+b.dataset.c),1)};
 $('#body').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
  if(d.go)show(first(C.findIndex(c=>c.id==d.go)),1);
  if(d.v)show(first(P[at].c,+d.v),1);
- if(d.ph)show(first(C.length-1)+W.findIndex(w=>w.ph==+d.ph),1);};
+ if(d.ph)show(first(2)+W.findIndex(w=>w.ph==+d.ph),1);};
 const step=n=>{const i=at+n;show(i>=P.length?0:Math.max(0,i),1)};
 $('#back').onclick=()=>step(-1);$('#next').onclick=()=>step(1);
 const fromHash=()=>first(Math.max(0,C.findIndex(c=>'#'+c.id==location.hash)));
