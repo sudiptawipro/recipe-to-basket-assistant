@@ -506,7 +506,24 @@ def test_basket_cost_says_when_a_pack_count_is_a_guess() -> None:
     assert cost.total == Decimal("330.00")
 
 
-def test_a_server_error_from_the_model_is_tried_once_more(client, monkeypatch, tmp_path) -> None:
+@pytest.fixture
+def waits(monkeypatch) -> list[float]:
+    """Records the waits between tries, without waiting."""
+    from recipe_to_basket.agent import tools
+
+    monkeypatch.setattr(tools, "MODEL_RETRY_WAITS", (0.003, 0.008))
+    slept: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(tools.asyncio, "sleep", sleep)
+    return slept
+
+
+def test_a_server_error_from_the_model_is_tried_again(client, monkeypatch, tmp_path, waits) -> None:
     from recipe_to_basket.agent.tools import ModelUnavailableError
     from recipe_to_basket.config import settings
 
@@ -528,12 +545,33 @@ def test_a_server_error_from_the_model_is_tried_once_more(client, monkeypatch, t
     assert "### Query 1, second try" in log.read_text()
 
 
-def test_a_second_server_error_falls_back(client, monkeypatch) -> None:
+def test_a_busy_model_gets_a_longer_wait_and_a_third_try(client, monkeypatch, waits) -> None:
     from recipe_to_basket.agent.tools import ModelUnavailableError
 
-    planner = ScriptedPlanner([ModelUnavailableError("down")] * 2)
+    busy = ModelUnavailableError("busy")
+    planner = ScriptedPlanner(
+        [busy, busy, call("retailer_search_products", {"items": [COCONUT]}), pick_first]
+    )
+    groups, run = _search(client, monkeypatch, "agent-busy", planner)
+    assert waits == [0.003, 0.008]
+    assert not any(e["kind"] == "fallback" for e in run)
+    assert groups[0]["pick_product_id"]
+
+
+def test_a_second_timeout_gets_no_third_try(client, monkeypatch, waits) -> None:
+    planner = ScriptedPlanner([TimeoutError(), TimeoutError()])
+    groups, run = _search(client, monkeypatch, "agent-slow", planner)
+    assert len(planner.prompts) == 2
+    assert next(e for e in run if e["kind"] == "fallback")
+    assert groups[0]["candidates"]
+
+
+def test_a_third_server_error_falls_back(client, monkeypatch, waits) -> None:
+    from recipe_to_basket.agent.tools import ModelUnavailableError
+
+    planner = ScriptedPlanner([ModelUnavailableError("down")] * 3)
     groups, run = _search(client, monkeypatch, "agent-down", planner)
-    assert len(planner.prompts) == 2  # never a third try
+    assert len(planner.prompts) == 3  # never a fourth try
     assert next(e for e in run if e["kind"] == "fallback")
     assert groups[0]["candidates"]
 

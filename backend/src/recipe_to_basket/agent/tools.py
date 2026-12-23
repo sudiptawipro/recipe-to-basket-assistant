@@ -56,6 +56,9 @@ class ModelUnavailableError(Exception):
 # Failures worth one more try: the shop was slow or the connection dropped.
 RETRYABLE_ERRORS: tuple[type[BaseException], ...] = (TimeoutError, httpx.TransportError)
 RETRYABLE_MODEL_ERRORS = (*RETRYABLE_ERRORS, ModelUnavailableError)
+# Seconds to wait before the second and the third try. A busy AI service needs a moment.
+MODEL_RETRY_WAITS = (3.0, 8.0)
+TRY_NAMES = ("", ", second try", ", third try")
 
 
 class ToolAuditEvent(BaseModel):
@@ -347,17 +350,21 @@ class Harness:
             attempt = 1
             while True:
                 started = perf_counter()
-                title = f"Query {step}" if attempt == 1 else f"Query {step}, second try"
-                exchange = events.log_query(title, planner.model, prompt)
+                exchange = events.log_query(
+                    f"Query {step}{TRY_NAMES[attempt - 1]}", planner.model, prompt
+                )
                 try:
                     reply = await asyncio.wait_for(planner.step(prompt), timeout=30)
                     break
                 except Exception as error:  # noqa: BLE001 - any other failure ends the loop
-                    # Asking again changes nothing outside, so one more try is safe.
-                    again = attempt == 1 and isinstance(error, RETRYABLE_MODEL_ERRORS)
+                    # Asking again changes nothing outside, so it is safe. A second
+                    # timeout gets no third try: the person has already waited a minute.
+                    tries = 2 if isinstance(error, TimeoutError) else 1 + len(MODEL_RETRY_WAITS)
+                    again = attempt < tries and isinstance(error, RETRYABLE_MODEL_ERRORS)
                     detail = {"model": planner.model, "error": type(error).__name__}
                     if again:
-                        detail["retry"] = "The AI service failed: asking once more"
+                        wait = MODEL_RETRY_WAITS[attempt - 1]
+                        detail["retry"] = f"The AI service failed: asking again in {wait:g} s"
                     events.emit(
                         "model_call",
                         "model",
@@ -367,7 +374,7 @@ class Harness:
                         detail=detail,
                     )
                     exchange["result"] = f"The model call failed ({type(error).__name__}); " + (
-                        "asking once more." if again else "loop ended."
+                        "asking again." if again else "loop ended."
                     )
                     if not again:
                         return AgentOutcome(
@@ -375,8 +382,8 @@ class Harness:
                             steps=step,
                             reason=f"model failed ({type(error).__name__})",
                         )
+                await asyncio.sleep(MODEL_RETRY_WAITS[attempt - 1])
                 attempt += 1
-                await asyncio.sleep(self.retry_delay)
             latency = round((perf_counter() - started) * 1000)
             exchange["reply"] = reply.text
             try:
