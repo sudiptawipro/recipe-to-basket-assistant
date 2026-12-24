@@ -34,6 +34,7 @@ These are real runs on Swiggy Instamart with Gemini, copied to `llm-logs/example
 |---|---|---|---|
 | Easy chicken curry for 2, most items already at home | `get_pantry`, `calculate_missing_ingredients`, `retailer_search_products`, `calculate_basket_cost`, then `finish` | Found that only chicken and yogurt were needed, compared the products and suggested one pack of each, Rs 302 in total | [Full conversation](llm-logs/examples/1-easy-chicken-curry.md) |
 | Methi paratha for 2, everything but the flour at home | `get_pantry`, `calculate_missing_ingredients`, `retailer_search_products`, `calculate_basket_cost`, then `finish` | Found that only 200 g of flour was needed, compared five packs of atta and suggested the cheapest, 1 kg for Rs 72 | [Full conversation](llm-logs/examples/2-methi-paratha.md) |
+| Chicken Thai green curry for 4, nothing at home | `get_pantry`, `calculate_missing_ingredients`, `retailer_search_products` three times, `calculate_basket_cost`, then `finish` | Searched for all 12 ingredients, then searched twice more with other words for the six it couldn't buy. It still found nothing suitable in stock for those, so it suggested products for the other six, Rs 1,066 in total | [Full conversation](llm-logs/examples/3-chicken-thai-green-curry.md) |
 
 ## How it works
 
