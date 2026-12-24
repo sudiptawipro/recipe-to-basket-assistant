@@ -38,7 +38,7 @@ These are real runs on Swiggy Instamart with Gemini, copied to `llm-logs/example
 
 ## How it works
 
-**[docs/explainer.html](docs/explainer.html)** is the current explainer: three key pages (overview, system design, and one order through the whole system) and ten short chapters on the parts, for readers who are not technical. GitHub shows HTML files as code, so download the file or clone the repository and open it in a browser.
+**[docs/explainer.html](docs/explainer.html)** is the current explainer, for readers who are not technical. Overview shows every part, and clicking one opens its details. System design follows one order through the whole system in 16 steps. GitHub shows HTML files as code, so download the file or clone the repository and open it in a browser.
 
 ## Start here
 
