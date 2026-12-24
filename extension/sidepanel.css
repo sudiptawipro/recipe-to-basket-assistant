@@ -311,6 +311,12 @@ button[aria-busy="true"]::before {
 .brand-text { min-width: 0; }
 .brand-actions { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .brand-actions .hood-link { margin-left: 0; }
+/* Narrow panel: the badge and link get their own row, so they never meet the name. */
+@media (max-width: 520px) {
+  .brand { flex-wrap: wrap; }
+  .brand-text { flex: 1; }
+  .brand-actions { flex: 0 0 100%; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+}
 .conn-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .conn-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .conn-badge.on { background: var(--good-soft); color: var(--good); }
