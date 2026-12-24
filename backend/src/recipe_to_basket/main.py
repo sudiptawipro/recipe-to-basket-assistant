@@ -283,7 +283,7 @@ async def swiggy_callback(
         raise HTTPException(
             status_code=400, detail="Swiggy sign-in failed; start Connect again"
         ) from exception
-    return "<h2>Swiggy connected</h2><p>Return to Recipe to Basket and refresh saved addresses. You can close this tab.</p>"
+    return "<h2>Swiggy connected</h2><p>Return to Dish to Doorstep and refresh saved addresses. You can close this tab.</p>"
 
 
 @app.get("/api/v1/retailers/swiggy/status", tags=["retailers"])

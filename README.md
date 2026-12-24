@@ -1,4 +1,4 @@
-# Recipe-to-Basket Assistant
+# Dish to Doorstep
 
 Turn a dish idea or an online recipe into a ready-to-review quick-commerce basket.
 

@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Recipe-to-Basket Assistant",
+  "name": "Dish to Doorstep",
   "version": "0.1.0",
   "description": "Turn a dish idea or recipe into a basket ready for your review.",
   "permissions": [
@@ -20,7 +20,7 @@
     "service_worker": "dist/service_worker.js"
   },
   "action": {
-    "default_title": "Open Recipe-to-Basket Assistant",
+    "default_title": "Open Dish to Doorstep",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
